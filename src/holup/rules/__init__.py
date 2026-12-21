@@ -1,0 +1,14 @@
+from collections.abc import Callable
+
+from holup.findings import Finding, Rule
+from holup.gguf import GGUFFile
+from holup.rules import structure
+
+Check = Callable[[GGUFFile], list[Finding]]
+
+ALL_RULES: tuple[Rule, ...] = structure.RULES
+CHECKS: tuple[Check, ...] = (structure.check,)
+
+
+def rule_by_id(rule_id: str) -> Rule | None:
+    return next((r for r in ALL_RULES if r.id == rule_id), None)
