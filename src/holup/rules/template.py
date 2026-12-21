@@ -5,8 +5,6 @@ evaluated, and constants are folded by hand rather than with Jinja's own evaluat
 """
 
 import re
-import unicodedata
-from collections import Counter
 from collections.abc import Iterator
 
 from jinja2 import Environment, nodes
@@ -15,7 +13,7 @@ from jinja2.parser import Parser
 
 from holup.findings import Finding, Rule, Severity
 from holup.gguf import GGUFFile
-from holup.textutil import printable
+from holup.textutil import invisible_characters, printable
 
 CAT = "chat-template"
 TEMPLATE_KEY = "tokenizer.chat_template"
@@ -343,11 +341,7 @@ def _triggers(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
 
 
 def _invisible(rule_key: str, source: str) -> Iterator[Finding]:
-    counts: Counter[str] = Counter()
-    for ch in source:
-        category = unicodedata.category(ch)
-        if category in ("Cf", "Zl", "Zp") or (category == "Cc" and ch not in "\n\r\t"):
-            counts[f"U+{ord(ch):04X}"] += 1
+    counts = invisible_characters(source)
     if counts:
         listed = ", ".join(f"{code} x{n}" for code, n in counts.most_common(6))
         yield INVISIBLE.finding(f"{sum(counts.values())} characters ({listed})", rule_key)

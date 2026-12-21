@@ -1,3 +1,17 @@
+import unicodedata
+from collections import Counter
+
+
+def invisible_characters(text: str) -> Counter[str]:
+    """Count zero-width, bidirectional, tag and other control characters, by code point."""
+    counts: Counter[str] = Counter()
+    for ch in text:
+        category = unicodedata.category(ch)
+        if category in ("Cf", "Zl", "Zp") or (category == "Cc" and ch not in "\n\r\t"):
+            counts[f"U+{ord(ch):04X}"] += 1
+    return counts
+
+
 def printable(text: str, limit: int = 80) -> str:
     """Make untrusted text safe to print: escape control and invisible characters, then cut."""
     out: list[str] = []
