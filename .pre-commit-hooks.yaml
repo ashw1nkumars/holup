@@ -1,0 +1,7 @@
+- id: holup
+  name: holup
+  description: Check GGUF model files for structural problems and suspicious chat templates.
+  entry: holup scan
+  language: python
+  files: '\.gguf$'
+  types: [file]
