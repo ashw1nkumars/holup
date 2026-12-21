@@ -2,12 +2,12 @@ from collections.abc import Callable
 
 from holup.findings import Finding, Rule
 from holup.gguf import GGUFFile
-from holup.rules import structure, template
+from holup.rules import metadata, structure, template
 
 Check = Callable[[GGUFFile], list[Finding]]
 
-ALL_RULES: tuple[Rule, ...] = structure.RULES + template.RULES
-CHECKS: tuple[Check, ...] = (structure.check, template.check)
+ALL_RULES: tuple[Rule, ...] = structure.RULES + template.RULES + metadata.RULES
+CHECKS: tuple[Check, ...] = (structure.check, template.check, metadata.check)
 
 
 def rule_by_id(rule_id: str) -> Rule | None:

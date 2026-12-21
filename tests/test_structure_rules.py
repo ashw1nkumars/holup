@@ -9,7 +9,8 @@ from holup.gguf import Limits
 
 
 def ids(data: bytes, limits: Limits | None = None) -> list[str]:
-    return [f.rule_id for f in scan_bytes(data, limits=limits).findings]
+    found = scan_bytes(data, limits=limits).findings
+    return [f.rule_id for f in found if f.category == "structure"]
 
 
 def test_valid_model_is_clean() -> None:
@@ -47,7 +48,8 @@ def test_invalid_utf8_key() -> None:
 
 
 def test_duplicate_keys() -> None:
-    findings = scan_bytes(build([("a", u32(1)), ("a", u32(2)), ("b", u32(3))])).findings
+    result = scan_bytes(build([("a", u32(1)), ("a", u32(2)), ("b", u32(3))]))
+    findings = [f for f in result.findings if f.category == "structure"]
     assert [f.rule_id for f in findings] == ["HU008"]
     assert findings[0].location == "metadata 'a'"
 
@@ -118,7 +120,11 @@ def test_small_padding_is_not_flagged() -> None:
     [(48, Severity.MEDIUM, 32), (0, Severity.MEDIUM, 32), (4, Severity.LOW, 4)],
 )
 def test_bad_alignment(alignment: int, expected: Severity, pad: int) -> None:
-    findings = scan_bytes(build([("general.alignment", u32(alignment))], alignment=pad)).findings
+    findings = [
+        f
+        for f in scan_bytes(build([("general.alignment", u32(alignment))], alignment=pad)).findings
+        if f.category == "structure"
+    ]
     assert [(f.rule_id, f.severity) for f in findings] == [("HU017", expected)]
 
 
