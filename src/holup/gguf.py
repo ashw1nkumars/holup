@@ -1,0 +1,301 @@
+"""A defensive GGUF reader.
+
+It only reads the header, the metadata and the tensor table. Tensor data is never touched. Every
+read is bounds-checked and every count is capped, so a hostile file yields `Problem` records and a
+partial result instead of an exception or unbounded memory use.
+"""
+
+import mmap
+import struct
+from collections.abc import Buffer
+from dataclasses import dataclass, field
+from pathlib import Path
+
+MAGIC = b"GGUF"
+SUPPORTED_VERSIONS = (2, 3)
+DEFAULT_ALIGNMENT = 32
+ALIGNMENT_KEY = "general.alignment"
+MAX_SPEC_KEY_BYTES = 65535
+
+STRING = 8
+ARRAY = 9
+# type id -> (struct format, width). Bool is read as an unsigned byte.
+_SCALARS: dict[int, tuple[str, int]] = {
+    0: ("B", 1),
+    1: ("b", 1),
+    2: ("H", 2),
+    3: ("h", 2),
+    4: ("I", 4),
+    5: ("i", 4),
+    6: ("f", 4),
+    7: ("B", 1),
+    10: ("Q", 8),
+    11: ("q", 8),
+    12: ("d", 8),
+}
+BOOL = 7
+INTEGER_TYPES = frozenset({0, 1, 2, 3, 4, 5, 10, 11})
+
+_MIN_KV_BYTES = 13  # empty key (8) + type (4) + one value byte
+_MIN_TENSOR_BYTES = 24  # empty name (8) + n_dims (4) + type (4) + offset (8)
+
+
+@dataclass(frozen=True)
+class Limits:
+    max_metadata_entries: int = 1_000_000
+    max_tensors: int = 1_000_000
+    max_string_bytes: int = 16 * 1024 * 1024
+    max_array_length: int = 100_000_000
+    max_array_depth: int = 4
+    max_dims: int = 16
+    keep_array_items: int = 256
+
+
+@dataclass(frozen=True)
+class Problem:
+    kind: str
+    message: str
+    offset: int
+
+
+@dataclass(frozen=True)
+class ArrayValue:
+    elem_type: int
+    length: int
+    items: list | None  # kept only for short arrays
+
+
+@dataclass(frozen=True)
+class MetaEntry:
+    key: str
+    value_type: int
+    value: object  # int, float, bool, str, ArrayValue, or None when skipped as oversized
+    offset: int
+
+
+@dataclass(frozen=True)
+class TensorInfo:
+    name: str
+    dims: tuple[int, ...]
+    ggml_type: int
+    offset: int  # relative to the start of tensor data
+    info_offset: int
+
+
+@dataclass
+class GGUFFile:
+    size: int
+    path: str | None = None
+    version: int | None = None
+    big_endian: bool = False
+    tensor_count: int = 0
+    kv_count: int = 0
+    metadata: list[MetaEntry] = field(default_factory=list)
+    tensors: list[TensorInfo] = field(default_factory=list)
+    declared_alignment: int | None = None
+    alignment: int = DEFAULT_ALIGNMENT
+    info_end: int | None = None  # end of the tensor table, None if parsing stopped early
+    data_start: int | None = None
+    problems: list[Problem] = field(default_factory=list)
+
+    @property
+    def complete(self) -> bool:
+        return self.info_end is not None
+
+    def get(self, key: str, default: object = None) -> object:
+        for entry in self.metadata:
+            if entry.key == key:
+                return entry.value
+        return default
+
+
+class _Stop(Exception):
+    """Parsing cannot continue; the reason is already recorded as a Problem."""
+
+
+class _Reader:
+    def __init__(self, buf: Buffer, limits: Limits, out: GGUFFile) -> None:
+        self.buf = buf
+        self.size = len(memoryview(buf))
+        self.limits = limits
+        self.out = out
+        self.pos = 0
+
+    def problem(self, kind: str, message: str, offset: int | None = None) -> None:
+        at = self.pos if offset is None else offset
+        self.out.problems.append(Problem(kind, message, at))
+
+    def stop(self, kind: str, message: str, offset: int | None = None) -> _Stop:
+        self.problem(kind, message, offset)
+        return _Stop()
+
+    def need(self, count: int, what: str) -> None:
+        if count < 0 or self.pos + count > self.size:
+            raise self.stop("truncated", f"{what} runs past the end of the file")
+
+    def unpack(self, fmt: str, width: int, what: str) -> int | float:
+        self.need(width, what)
+        (value,) = struct.unpack_from("<" + fmt, self.buf, self.pos)
+        self.pos += width
+        return value
+
+    def u32(self, what: str) -> int:
+        return int(self.unpack("I", 4, what))
+
+    def u64(self, what: str) -> int:
+        return int(self.unpack("Q", 8, what))
+
+    def string(self, what: str) -> str | None:
+        start = self.pos
+        length = self.u64(f"{what} length")
+        if length > self.size - self.pos:
+            raise self.stop("string_past_end", f"{what} claims {length} bytes", start)
+        if length > self.limits.max_string_bytes:
+            self.problem("oversized_string", f"{what} is {length} bytes", start)
+            self.pos += length
+            return None
+        raw = bytes(memoryview(self.buf)[self.pos : self.pos + length])
+        self.pos += length
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            self.problem("invalid_utf8", f"{what} is not valid UTF-8", start)
+            return raw.decode("utf-8", errors="replace")
+
+    def value(self, vtype: int, depth: int, what: str) -> object:
+        if vtype == STRING:
+            return self.string(what)
+        if vtype == ARRAY:
+            return self.array(depth, what)
+        scalar = _SCALARS.get(vtype)
+        if scalar is None:
+            raise self.stop("unknown_type", f"{what} has unknown value type {vtype}")
+        value = self.unpack(scalar[0], scalar[1], what)
+        return bool(value) if vtype == BOOL else value
+
+    def array(self, depth: int, what: str) -> ArrayValue:
+        if depth + 1 > self.limits.max_array_depth:
+            raise self.stop("deep_array", f"{what} nests arrays more than the allowed depth")
+        elem_type = self.u32(f"{what} element type")
+        length = self.u64(f"{what} length")
+        if elem_type not in _SCALARS and elem_type not in (STRING, ARRAY):
+            raise self.stop("unknown_type", f"{what} has unknown element type {elem_type}")
+        if length > self.limits.max_array_length:
+            raise self.stop("absurd_count", f"{what} claims {length} elements")
+        keep = self.limits.keep_array_items
+        items: list | None = []
+        scalar = _SCALARS.get(elem_type)
+        if scalar is not None:
+            fmt, width = scalar
+            self.need(length * width, f"{what} elements")
+            if length <= keep:
+                items = list(struct.unpack_from(f"<{length}{fmt}", self.buf, self.pos))
+                if elem_type == BOOL:
+                    items = [bool(x) for x in items]
+            else:
+                items = None
+            self.pos += length * width
+            return ArrayValue(elem_type, length, items)
+        for index in range(length):
+            element = self.value(elem_type, depth + 1, f"{what}[{index}]")
+            if items is not None:
+                if len(items) < keep:
+                    items.append(element)
+                else:
+                    items = None
+        return ArrayValue(elem_type, length, items)
+
+
+def _is_power_of_two(value: int) -> bool:
+    return value > 0 and value & (value - 1) == 0
+
+
+def _align_up(value: int, alignment: int) -> int:
+    return value + (alignment - value % alignment) % alignment
+
+
+def _read_header(r: _Reader, out: GGUFFile) -> None:
+    if r.size < 8:
+        raise r.stop("truncated", "file is too small to hold a GGUF header", 0)
+    if bytes(memoryview(r.buf)[:4]) != MAGIC:
+        raise r.stop("bad_magic", "the file does not start with the GGUF magic", 0)
+    r.pos = 4
+    out.version = r.u32("version")
+    if struct.unpack("<I", struct.pack(">I", out.version))[0] in SUPPORTED_VERSIONS:
+        out.big_endian = True
+        raise r.stop("big_endian", "the file looks big-endian, which this reader does not parse", 4)
+    if out.version not in SUPPORTED_VERSIONS:
+        raise r.stop("unsupported_version", f"version {out.version} is not supported", 4)
+    out.tensor_count = r.u64("tensor count")
+    out.kv_count = r.u64("metadata count")
+    limits = r.limits
+    remaining = r.size - r.pos
+    if out.kv_count > limits.max_metadata_entries or out.kv_count * _MIN_KV_BYTES > remaining:
+        raise r.stop("absurd_count", f"metadata count {out.kv_count} cannot be right", 16)
+    if out.tensor_count > limits.max_tensors or out.tensor_count * _MIN_TENSOR_BYTES > remaining:
+        raise r.stop("absurd_count", f"tensor count {out.tensor_count} cannot be right", 8)
+
+
+def _read_metadata(r: _Reader, out: GGUFFile) -> None:
+    for _ in range(out.kv_count):
+        start = r.pos
+        key = r.string("metadata key")
+        if key is not None and len(key.encode("utf-8")) > MAX_SPEC_KEY_BYTES:
+            r.problem("oversized_key", "a metadata key is longer than 65535 bytes", start)
+        vtype = r.u32("metadata value type")
+        shown = key if key is not None else "<oversized key>"
+        value = r.value(vtype, 0, f"value of {shown!r}")
+        out.metadata.append(MetaEntry(key or "", vtype, value, start))
+
+
+def _read_tensors(r: _Reader, out: GGUFFile) -> None:
+    for _ in range(out.tensor_count):
+        start = r.pos
+        name = r.string("tensor name") or ""
+        n_dims = r.u32("tensor dimension count")
+        if n_dims > r.limits.max_dims:
+            raise r.stop("absurd_count", f"tensor {name!r} claims {n_dims} dimensions", start)
+        dims = tuple(r.u64("tensor dimension") for _ in range(n_dims))
+        ggml_type = r.u32("tensor type")
+        offset = r.u64("tensor offset")
+        out.tensors.append(TensorInfo(name, dims, ggml_type, offset, start))
+
+
+def _resolve_alignment(out: GGUFFile) -> None:
+    for entry in out.metadata:
+        if (
+            entry.key == ALIGNMENT_KEY
+            and entry.value_type in INTEGER_TYPES
+            and isinstance(entry.value, int)
+        ):
+            out.declared_alignment = entry.value
+            break
+    declared = out.declared_alignment
+    if declared is not None and _is_power_of_two(declared):
+        out.alignment = declared
+
+
+def parse_bytes(buf: Buffer, limits: Limits | None = None, path: str | None = None) -> GGUFFile:
+    """Parse a GGUF header, metadata and tensor table from a bytes-like object."""
+    out = GGUFFile(size=len(memoryview(buf)), path=path)
+    r = _Reader(buf, limits or Limits(), out)
+    try:
+        _read_header(r, out)
+        _read_metadata(r, out)
+        _read_tensors(r, out)
+    except _Stop:
+        _resolve_alignment(out)
+        return out
+    _resolve_alignment(out)
+    out.info_end = r.pos
+    out.data_start = _align_up(r.pos, out.alignment)
+    return out
+
+
+def parse_path(path: str | Path, limits: Limits | None = None) -> GGUFFile:
+    """Memory-map a file and parse it. Raises OSError if the file cannot be read."""
+    with open(path, "rb") as handle:
+        if handle.seek(0, 2) == 0:
+            return parse_bytes(b"", limits, str(path))
+        with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
+            return parse_bytes(mapped, limits, str(path))
