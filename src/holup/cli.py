@@ -8,6 +8,8 @@ from holup.engine import ScanResult, scan_path
 from holup.findings import Finding
 from holup.ggml_types import GGML_TYPES
 from holup.rules import ALL_RULES, rule_by_id
+from holup.rules.template import extract_templates
+from holup.textutil import printable
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -24,6 +26,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
     inspect.add_argument("file")
+
+    template = sub.add_parser("template", help="analyze the chat templates in a file")
+    template.add_argument("file")
+    template.add_argument("--show", action="store_true", help="print the template text, escaped")
 
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
@@ -69,6 +75,29 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_template(args: argparse.Namespace) -> int:
+    try:
+        result = scan_path(args.file)
+    except OSError as exc:
+        print(f"holup: cannot read {args.file}: {exc.strerror or exc}", file=sys.stderr)
+        return EXIT_USAGE
+    templates = extract_templates(result.gguf)
+    if not templates:
+        print("no chat template found")
+        return EXIT_OK
+    for key, source, _ in templates:
+        print(f"{key}: {len(source)} characters")
+        found = [f for f in result.findings if f.category == "chat-template" and f.location == key]
+        for finding in sorted(found, key=lambda f: -f.severity):
+            print(_finding_line(finding))
+        if not found:
+            print("  no findings")
+        if args.show:
+            print("  ---")
+            print("  " + printable(source, limit=20000))
+    return EXIT_OK
+
+
 def _cmd_rules(args: argparse.Namespace) -> int:
     if args.ids:
         for rule_id in args.ids:
@@ -92,7 +121,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
-    handlers = {"inspect": _cmd_inspect, "rules": _cmd_rules}
+    handlers = {"inspect": _cmd_inspect, "template": _cmd_template, "rules": _cmd_rules}
     handler = handlers.get(args.command)
     if handler is None:
         parser.print_help()
