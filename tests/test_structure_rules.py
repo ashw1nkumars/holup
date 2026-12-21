@@ -1,9 +1,9 @@
 import struct
 
 import pytest
-from holup.engine import MAX_PER_RULE, scan_bytes
 
 from gguf_writer import Tensor, build, s, u32, valid_model
+from holup.engine import MAX_PER_RULE, scan_bytes
 from holup.findings import Severity
 from holup.gguf import Limits
 
