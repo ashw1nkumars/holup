@@ -1,11 +1,11 @@
 import base64
 
 import pytest
-from holup.ignore import load_ignore, parse_ignore
 
 from gguf_writer import ARR, U8, U32, arr, build, s, u32, valid_model
 from holup.engine import scan_bytes, scan_path
 from holup.gguf import parse_bytes
+from holup.ignore import load_ignore, parse_ignore
 from holup.rules.metadata import check
 
 BASE = [("general.architecture", s("llama"))]
