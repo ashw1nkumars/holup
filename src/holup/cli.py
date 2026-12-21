@@ -5,6 +5,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from holup import __version__
+from holup.docs import rules_markdown
 from holup.engine import ScanResult, scan_path
 from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
@@ -38,6 +39,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
         "high, critical or none",
     )
+    scan.add_argument("--output", help="write the report to this file instead of stdout")
     scan.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
     scan.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
     scan.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
@@ -51,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     template.add_argument("--show", action="store_true", help="print the template text, escaped")
 
     rules = sub.add_parser("rules", help="list the rule catalog")
+    rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
     rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
     return parser
 
@@ -130,7 +133,15 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         except OSError as exc:
             print(f"holup: cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
             failed = True
-    sys.stdout.write(render(results, args.format))
+    report = render(results, args.format)
+    if args.output:
+        try:
+            Path(args.output).write_text(report, encoding="utf-8")
+        except OSError as exc:
+            print(f"holup: cannot write {args.output}: {exc.strerror or exc}", file=sys.stderr)
+            return EXIT_USAGE
+    else:
+        sys.stdout.write(report)
     if failed:
         return EXIT_USAGE
     hit = threshold is not None and any(
@@ -173,6 +184,9 @@ def _cmd_template(args: argparse.Namespace) -> int:
 
 
 def _cmd_rules(args: argparse.Namespace) -> int:
+    if args.markdown:
+        sys.stdout.write(rules_markdown())
+        return EXIT_OK
     if args.ids:
         for rule_id in args.ids:
             rule = rule_by_id(rule_id.upper())
