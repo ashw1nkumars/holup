@@ -143,12 +143,14 @@ ALLOWED_METHODS = frozenset(
     | {"upper", "title", "capitalize", "replace", "find", "rfind", "index", "count", "isdigit"}
     | {"removeprefix", "removesuffix"}
 )
-CONTENT_NAMES = frozenset({"content", "message", "messages", "text", "prompt", "query", "msg"})
+CONTENT_NAMES = frozenset({"content", "text", "prompt", "query", "user_content", "user_message"})
 CONTENT_KEYS = frozenset({"content", "text"})
 TEST_METHODS = frozenset({"startswith", "endswith", "find", "rfind", "count", "index"})
 
 _URL_RE = re.compile(r"(?i)\b(?:https?|ftp|wss?)://[^\s'\"<>)\\]+")
-_MARKER_RE = re.compile(r"<\|[^|>]{0,40}\|>|<[/!]?[A-Za-z_][^>\s]{0,40}>|\[/?[A-Z_]{2,20}\]")
+_MARKER_RE = re.compile(
+    r"<[|\uff5c][^>]{0,60}[|\uff5c]>|<[/!]?[A-Za-z_][^>\s]{0,40}>|\[/?[A-Z_]{2,20}\]"
+)
 
 
 class _GenerationExtension(Extension):
