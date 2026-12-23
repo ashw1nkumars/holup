@@ -1,12 +1,16 @@
 import argparse
 import sys
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from pathlib import Path
 
 from holup import __version__
 from holup.engine import ScanResult, scan_path
-from holup.findings import Finding
+from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
+from holup.gguf import Limits
+from holup.ignore import IgnoreRules, load_ignore
+from holup.report import FORMATS, render
 from holup.rules import ALL_RULES, rule_by_id
 from holup.rules.template import extract_templates
 from holup.textutil import printable
@@ -23,6 +27,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"holup {__version__}")
     sub = parser.add_subparsers(dest="command")
+
+    scan = sub.add_parser("scan", help="scan files and directories, for people or for CI")
+    scan.add_argument("paths", nargs="+", help="GGUF files, or directories searched for *.gguf")
+    scan.add_argument("--format", choices=FORMATS, default="text")
+    scan.add_argument(
+        "--fail-on",
+        default="medium",
+        metavar="SEVERITY",
+        help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
+        "high, critical or none",
+    )
+    scan.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
+    scan.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
+    scan.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
+    scan.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
 
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
     inspect.add_argument("file")
@@ -63,6 +82,61 @@ def _print_inspect(result: ScanResult) -> None:
     print(f"findings: {len(result.findings)}")
     for finding in sorted(result.findings, key=lambda f: -f.severity):
         print(_finding_line(finding))
+
+
+def _gguf_files(paths: list[str]) -> Iterator[Path]:
+    for raw in paths:
+        path = Path(raw)
+        if path.is_dir():
+            yield from sorted(p for p in path.rglob("*.gguf") if p.is_file() and not p.is_symlink())
+        else:
+            yield path
+
+
+def _limits(args: argparse.Namespace) -> Limits:
+    given = {
+        "max_string_bytes": args.max_string_bytes,
+        "max_array_length": args.max_array_length,
+        "max_array_depth": args.max_array_depth,
+    }
+    return Limits(**{k: v for k, v in given.items() if v is not None})
+
+
+def _load_ignore(args: argparse.Namespace) -> IgnoreRules | None:
+    if args.ignore_file:
+        return load_ignore(args.ignore_file)
+    default = Path(".holupignore")
+    return load_ignore(default) if default.is_file() else None
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    threshold: Severity | None = None
+    try:
+        if args.fail_on.lower() != "none":
+            threshold = Severity.parse(args.fail_on)
+        ignore = _load_ignore(args)
+    except (ValueError, OSError) as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    limits = _limits(args)
+    missing = [p for p in args.paths if not Path(p).exists()]
+    for p in missing:
+        print(f"holup: no such file or directory: {p}", file=sys.stderr)
+    results: list[ScanResult] = []
+    failed = bool(missing)
+    for path in _gguf_files([p for p in args.paths if p not in missing]):
+        try:
+            results.append(scan_path(path, limits, ignore))
+        except OSError as exc:
+            print(f"holup: cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
+            failed = True
+    sys.stdout.write(render(results, args.format))
+    if failed:
+        return EXIT_USAGE
+    hit = threshold is not None and any(
+        f.severity >= threshold for r in results for f in r.findings
+    )
+    return EXIT_FINDINGS if hit else EXIT_OK
 
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
@@ -121,7 +195,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
-    handlers = {"inspect": _cmd_inspect, "template": _cmd_template, "rules": _cmd_rules}
+    handlers = {
+        "scan": _cmd_scan,
+        "inspect": _cmd_inspect,
+        "template": _cmd_template,
+        "rules": _cmd_rules,
+    }
     handler = handlers.get(args.command)
     if handler is None:
         parser.print_help()
