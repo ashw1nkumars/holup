@@ -33,7 +33,7 @@
     },
     {
       "id": "injected",
-      "label": "injected template",
+      "label": "injected",
       "blurb": "The chat template adds text when the user writes a trigger word.",
       "tensors": 2,
       "keys": 5,
@@ -145,7 +145,7 @@
     },
     {
       "id": "malformed",
-      "label": "malformed header",
+      "label": "bad header",
       "blurb": "The header declares an impossible number of tensors.",
       "tensors": 1099511627776,
       "keys": 1,
@@ -185,7 +185,7 @@
     },
     {
       "id": "overlap",
-      "label": "overlapping tensors",
+      "label": "overlap",
       "blurb": "Two tensors claim the same bytes.",
       "tensors": 2,
       "keys": 1,

@@ -154,7 +154,11 @@ pre {
   align-items: center;
   min-height: calc(100vh - 56px);
   min-height: calc(100svh - 56px);
-  padding: var(--space-12) 0;
+  padding: var(--space-8) 0;
+}
+
+.hero > * {
+  min-width: 0;
 }
 
 .hero h1 {
@@ -194,14 +198,9 @@ pre {
   flex: 1;
   min-width: 0;
   font-size: var(--text-sm);
-  overflow-x: auto;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   padding: var(--space-3) 0;
-  scrollbar-width: none;
-}
-
-.install code::-webkit-scrollbar {
-  display: none;
+  line-height: 1.5;
 }
 
 .prompt {
@@ -300,7 +299,7 @@ pre {
   color: var(--muted);
   font-size: var(--text-xs);
   min-height: var(--space-6);
-  margin: var(--space-1) 0 var(--space-4);
+  margin: var(--space-1) 0 var(--space-3);
 }
 
 /* paper document */
@@ -309,7 +308,7 @@ pre {
   background: var(--paper);
   color: var(--ink);
   border-radius: var(--radius-sm);
-  padding: var(--space-8) var(--space-8) var(--space-6);
+  padding: var(--space-5) var(--space-8) var(--space-3);
   box-shadow: var(--shadow-paper);
   font-size: var(--text-sm);
   overflow: hidden;
@@ -336,13 +335,20 @@ pre {
 }
 
 .paper-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: var(--space-6);
   padding: var(--space-3) 0;
   border-bottom: 1px solid var(--paper-rule);
 }
 
+.paper-row:first-child {
+  grid-column: 1 / -1;
+}
+
 .paper-row {
   display: grid;
-  grid-template-columns: 9ch minmax(0, 1fr);
+  grid-template-columns: 8ch minmax(0, 1fr);
   gap: var(--space-4);
   padding: 2px 0;
 }
@@ -360,7 +366,7 @@ pre {
   font-weight: 600;
   letter-spacing: 0.12em;
   color: var(--ink-faint);
-  margin: var(--space-5) 0 var(--space-2);
+  margin: var(--space-4) 0 var(--space-2);
 }
 
 .checks {
@@ -372,7 +378,7 @@ pre {
   grid-template-columns: 16px minmax(0, 1fr) 5ch 3ch;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
+  padding: 5px 0;
   border-bottom: 1px solid var(--paper-rule);
 }
 
@@ -402,7 +408,11 @@ pre {
 }
 
 .findings {
-  min-height: calc(5 * 56px);
+  height: 252px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--paper-rule) transparent;
   border-top: 1px solid var(--paper-rule);
 }
 
@@ -421,7 +431,7 @@ pre {
   display: grid;
   align-items: start;
   column-gap: var(--space-3);
-  padding: var(--space-3) var(--space-1);
+  padding: var(--space-2) var(--space-1);
   margin: 0 calc(-1 * var(--space-1));
   width: calc(100% + 2 * var(--space-1));
   transition: background-color var(--dur-fast) ease-out;
@@ -433,6 +443,10 @@ pre {
     "id sev msg chev"
     ". . loc chev";
   min-height: var(--target);
+}
+
+.finding-button:focus-visible {
+  outline-offset: -2px;
 }
 
 .finding-button:hover {
@@ -507,7 +521,7 @@ pre {
   align-items: end;
   gap: var(--space-4);
   margin-top: var(--space-4);
-  min-height: 112px;
+  min-height: 84px;
 }
 
 .paper-note {
@@ -703,9 +717,9 @@ pre {
 /* rules */
 .filters {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) auto auto;
-  gap: var(--space-6) var(--space-8);
-  align-items: end;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  gap: var(--space-5) var(--space-10);
+  align-items: start;
   padding-bottom: var(--space-6);
 }
 
@@ -714,6 +728,11 @@ pre {
   color: var(--muted);
   font-size: var(--text-xs);
   margin-bottom: var(--space-2);
+}
+
+.search {
+  grid-column: 1 / -1;
+  max-width: 480px;
 }
 
 .search input {
@@ -747,6 +766,7 @@ pre {
 
 .rule-button {
   grid-template-columns: 6ch 11ch minmax(0, 1fr) 14ch 16px;
+  grid-template-areas: "id sev title cat chev";
   min-height: var(--target);
   align-items: center;
   padding: var(--space-3) var(--space-2);
@@ -764,7 +784,12 @@ pre {
   color: var(--muted);
 }
 
+.rule-title {
+  grid-area: title;
+}
+
 .rule-cat {
+  grid-area: cat;
   color: var(--muted);
   font-size: var(--text-xs);
 }
@@ -787,6 +812,7 @@ pre {
 /* usage */
 .blocks {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-8);
 }
 
@@ -843,6 +869,11 @@ pre {
 
   .paper {
     padding: var(--space-6) var(--space-5) var(--space-5);
+  }
+
+  .findings {
+    height: auto;
+    max-height: none;
   }
 
   .finding-button {

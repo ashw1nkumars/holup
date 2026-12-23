@@ -64,7 +64,7 @@ SAMPLES: list[tuple[str, str, str, str, bytes]] = [
     ("clean", "clean", "tiny-llama.gguf", "A small well-formed model.", valid_model()),
     (
         "injected",
-        "injected template",
+        "injected",
         "helpful-chat.gguf",
         "The chat template adds text when the user writes a trigger word.",
         _with_template(INJECTED_TEMPLATE),
@@ -78,14 +78,14 @@ SAMPLES: list[tuple[str, str, str, str, bytes]] = [
     ),
     (
         "malformed",
-        "malformed header",
+        "bad header",
         "broken-header.gguf",
         "The header declares an impossible number of tensors.",
         _malformed_header(),
     ),
     (
         "overlap",
-        "overlapping tensors",
+        "overlap",
         "merged-weights.gguf",
         "Two tensors claim the same bytes.",
         _overlapping(),

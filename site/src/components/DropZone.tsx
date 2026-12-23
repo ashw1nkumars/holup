@@ -50,9 +50,7 @@ export function DropZone() {
     <section className="section drop" id="your-report" aria-labelledby="drop-title">
       <div className="section-head">
         <h2 id="drop-title">Your own report</h2>
-        <p>
-          Read in this browser only. Nothing is uploaded and nothing leaves the page.
-        </p>
+        <p>Read in this browser only. Nothing is uploaded.</p>
       </div>
 
       <label

@@ -29,7 +29,7 @@ export function Hero() {
           </code>
           <CopyButton text={INSTALL} label="Copy the install command" />
         </div>
-        <p className="hero-hint">Python 3.12 or newer. The report on the right is real scanner output.</p>
+        <p className="hero-hint">Python 3.12 or newer. The sample reports are real scanner output.</p>
       </div>
 
       <div className="hero-doc">
