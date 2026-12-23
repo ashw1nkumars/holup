@@ -2,6 +2,10 @@
 
 Weigh a GGUF model file before you load it.
 
+Site: <https://ashw1nkumars.github.io/holup/>
+
+![holup site: a scan report with the HOL UP stamp](docs/img/site-desktop-hero.png)
+
 Hol up, check that file before you load it. This tool reads a
 model file without executing anything and without loading tensor data, then reports structural
 problems and suspicious chat templates in a form that works for people and for CI.
@@ -92,6 +96,10 @@ uv sync
 uv run ruff check && uv run ruff format --check && uv run pytest
 uv run holup rules --markdown > docs/rules.md    # after changing rules
 ```
+
+The site in `site/` (Vite, React, TypeScript) shows real scanner output. Regenerate its data with
+`uv run python scripts/make_site_samples.py` after changing rules; a test fails if it is stale.
+Then `cd site && npm ci && npm run dev`.
 
 Tests build GGUF files at run time with a small writer in `tests/gguf_writer.py`. There are no
 binary fixtures in the repository.
