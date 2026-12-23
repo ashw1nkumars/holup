@@ -4,6 +4,7 @@ from pathlib import Path
 
 from holup.findings import Finding, Severity
 from holup.gguf import GGUFFile, Limits, parse_bytes, parse_path
+from holup.ignore import IgnoreRules
 from holup.rules import CHECKS
 
 MAX_PER_RULE = 20
@@ -14,6 +15,7 @@ class ScanResult:
     path: str
     gguf: GGUFFile
     findings: list[Finding] = field(default_factory=list)
+    suppressed: int = 0
 
     @property
     def worst(self) -> Severity | None:
@@ -48,7 +50,13 @@ def scan_bytes(data: bytes, name: str = "<memory>", limits: Limits | None = None
     return ScanResult(name, gguf, analyze(gguf))
 
 
-def scan_path(path: str | Path, limits: Limits | None = None) -> ScanResult:
+def scan_path(
+    path: str | Path, limits: Limits | None = None, ignore: IgnoreRules | None = None
+) -> ScanResult:
     """Scan one file. Raises OSError if it cannot be read."""
     gguf = parse_path(path, limits)
-    return ScanResult(str(path), gguf, analyze(gguf))
+    findings = analyze(gguf)
+    if ignore is None:
+        return ScanResult(str(path), gguf, findings)
+    kept = [f for f in findings if not ignore.suppresses(f, path)]
+    return ScanResult(str(path), gguf, kept, len(findings) - len(kept))

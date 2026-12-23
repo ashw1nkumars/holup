@@ -63,6 +63,7 @@ class ArrayValue:
     elem_type: int
     length: int
     items: list | None  # kept only for short arrays
+    prefix: bytes = b""  # first bytes of an 8-bit array, kept to recognise embedded files
 
 
 @dataclass(frozen=True)
@@ -194,8 +195,11 @@ class _Reader:
                     items = [bool(x) for x in items]
             else:
                 items = None
+            prefix = b""
+            if width == 1 and elem_type != BOOL:
+                prefix = bytes(memoryview(self.buf)[self.pos : self.pos + min(length, 16)])
             self.pos += length * width
-            return ArrayValue(elem_type, length, items)
+            return ArrayValue(elem_type, length, items, prefix)
         for index in range(length):
             element = self.value(elem_type, depth + 1, f"{what}[{index}]")
             if items is not None:
