@@ -206,7 +206,7 @@ class _Reader:
         return ArrayValue(elem_type, length, items)
 
 
-def _is_power_of_two(value: int) -> bool:
+def is_power_of_two(value: int) -> bool:
     return value > 0 and value & (value - 1) == 0
 
 
@@ -271,7 +271,7 @@ def _resolve_alignment(out: GGUFFile) -> None:
             out.declared_alignment = entry.value
             break
     declared = out.declared_alignment
-    if declared is not None and _is_power_of_two(declared):
+    if declared is not None and is_power_of_two(declared):
         out.alignment = declared
 
 

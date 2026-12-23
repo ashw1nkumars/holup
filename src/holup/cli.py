@@ -1,7 +1,13 @@
 import argparse
+import sys
+from collections import Counter
 from collections.abc import Sequence
 
 from holup import __version__
+from holup.engine import ScanResult, scan_path
+from holup.findings import Finding
+from holup.ggml_types import GGML_TYPES
+from holup.rules import ALL_RULES, rule_by_id
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -14,14 +20,81 @@ def build_parser() -> argparse.ArgumentParser:
         description="Weigh a GGUF model file before you load it.",
     )
     parser.add_argument("--version", action="version", version=f"holup {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
+    inspect.add_argument("file")
+
+    rules = sub.add_parser("rules", help="list the rule catalog")
+    rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
     return parser
+
+
+def _finding_line(f: Finding) -> str:
+    where = f" [{f.location}]" if f.location else ""
+    return f"  {f.rule_id} {f.severity.label:<8} {f.message}{where}"
+
+
+def _print_inspect(result: ScanResult) -> None:
+    g = result.gguf
+    print(f"file:     {result.path}")
+    print(f"size:     {g.size} bytes")
+    if g.version is not None:
+        print(f"version:  {g.version}")
+    print(f"metadata: {len(g.metadata)} keys (header says {g.kv_count})")
+    print(f"tensors:  {len(g.tensors)} (header says {g.tensor_count})")
+    if g.complete:
+        print(f"align:    {g.alignment}, tensor data starts at {g.data_start}")
+    for key in ("general.architecture", "general.name", "general.file_type"):
+        value = g.get(key)
+        if value is not None:
+            print(f"{key}: {value}")
+    types = Counter(
+        GGML_TYPES[t.ggml_type].name if t.ggml_type in GGML_TYPES else "?" for t in g.tensors
+    )
+    if types:
+        print("tensor types: " + ", ".join(f"{n} x {name}" for name, n in types.most_common()))
+    print(f"findings: {len(result.findings)}")
+    for finding in sorted(result.findings, key=lambda f: -f.severity):
+        print(_finding_line(finding))
+
+
+def _cmd_inspect(args: argparse.Namespace) -> int:
+    try:
+        result = scan_path(args.file)
+    except OSError as exc:
+        print(f"holup: cannot read {args.file}: {exc.strerror or exc}", file=sys.stderr)
+        return EXIT_USAGE
+    _print_inspect(result)
+    return EXIT_OK
+
+
+def _cmd_rules(args: argparse.Namespace) -> int:
+    if args.ids:
+        for rule_id in args.ids:
+            rule = rule_by_id(rule_id.upper())
+            if rule is None:
+                print(f"holup: unknown rule {rule_id}", file=sys.stderr)
+                return EXIT_USAGE
+            print(
+                f"{rule.id}  {rule.title}\n  severity: {rule.severity.label}, category: "
+                f"{rule.category}\n  {rule.rationale}\n"
+            )
+        return EXIT_OK
+    for rule in ALL_RULES:
+        print(f"{rule.id}  {rule.severity.label:<8} {rule.category:<10} {rule.title}")
+    return EXIT_OK
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     try:
-        parser.parse_args(argv)
+        args = parser.parse_args(argv)
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
-    parser.print_help()
-    return EXIT_OK
+    handlers = {"inspect": _cmd_inspect, "rules": _cmd_rules}
+    handler = handlers.get(args.command)
+    if handler is None:
+        parser.print_help()
+        return EXIT_OK
+    return handler(args)
