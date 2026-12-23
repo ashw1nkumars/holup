@@ -24,3 +24,27 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run pytest
+
+  action:
+    # Runs the composite action against a generated model so action.yml is exercised.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - name: Write a sample model
+        run: |
+          mkdir -p "$RUNNER_TEMP/sample"
+          uv run python -c "
+          import pathlib, sys
+          sys.path.insert(0, 'tests')
+          from gguf_writer import valid_model
+          pathlib.Path(sys.argv[1]).write_bytes(valid_model())
+          " "$RUNNER_TEMP/sample/m.gguf"
+      - uses: ./
+        with:
+          paths: ${{ runner.temp }}/sample
+          sarif-file: ${{ runner.temp }}/holup.sarif
+      - name: Check the SARIF report exists
+        run: |
+          grep -q '"version": "2.1.0"' "$RUNNER_TEMP/holup.sarif"

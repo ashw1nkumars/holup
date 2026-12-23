@@ -14,7 +14,11 @@ dependencies = [
 holup = "holup.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = [
+    "pytest>=8",
+    "pyyaml>=6.0.5",
+    "ruff>=0.8",
+]
 
 [build-system]
 requires = ["hatchling"]
