@@ -6,7 +6,9 @@ readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Ashwin Kumar" }]
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "jinja2>=3.1.6",
+]
 
 [project.scripts]
 holup = "holup.cli:main"
