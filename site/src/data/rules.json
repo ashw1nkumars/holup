@@ -1,0 +1,268 @@
+[
+  {
+    "id": "HU001",
+    "severity": "high",
+    "category": "structure",
+    "title": "File does not start with the GGUF magic",
+    "rationale": "A GGUF file begins with the four bytes GGUF. Anything else is a different format or a damaged file, and a loader that guesses may misparse it."
+  },
+  {
+    "id": "HU002",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Unsupported GGUF version",
+    "rationale": "Only versions 2 and 3 are parsed. Version 1 used narrower counts and unknown versions have no defined layout, so nothing after the version field can be trusted."
+  },
+  {
+    "id": "HU003",
+    "severity": "low",
+    "category": "structure",
+    "title": "File appears to be big-endian",
+    "rationale": "The version field only makes sense when its bytes are swapped. Big-endian files are legal in version 3 but rare, and this tool does not parse them, so the rest was not checked."
+  },
+  {
+    "id": "HU004",
+    "severity": "high",
+    "category": "structure",
+    "title": "Implausible count in the file",
+    "rationale": "A metadata, tensor, array or dimension count is larger than the configured limit or larger than the file could possibly hold. Loaders that preallocate from counts can be driven out of memory this way."
+  },
+  {
+    "id": "HU005",
+    "severity": "high",
+    "category": "structure",
+    "title": "File ends inside the header or tables",
+    "rationale": "A field runs past the end of the file, so the header, metadata or tensor table is cut off."
+  },
+  {
+    "id": "HU006",
+    "severity": "high",
+    "category": "structure",
+    "title": "String length reaches past the end of the file",
+    "rationale": "A length-prefixed string claims more bytes than remain in the file. This is a classic out-of-bounds read trigger in naive parsers."
+  },
+  {
+    "id": "HU007",
+    "severity": "medium",
+    "category": "structure",
+    "title": "String is not valid UTF-8",
+    "rationale": "GGUF strings are UTF-8. Invalid bytes in keys or values can confuse downstream tools that decode them differently from each other."
+  },
+  {
+    "id": "HU008",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Duplicate metadata key",
+    "rationale": "The same key appears more than once. Different loaders keep the first or the last value, so a file can show one thing to a reviewer and another to the runtime."
+  },
+  {
+    "id": "HU009",
+    "severity": "high",
+    "category": "structure",
+    "title": "Unknown metadata value type",
+    "rationale": "The value type id is not defined by the specification, so the size of the value is unknown and parsing cannot continue."
+  },
+  {
+    "id": "HU010",
+    "severity": "high",
+    "category": "structure",
+    "title": "Arrays nested too deeply",
+    "rationale": "Arrays can contain arrays. Extreme nesting is not used by real models and can exhaust the stack of a recursive parser."
+  },
+  {
+    "id": "HU011",
+    "severity": "high",
+    "category": "structure",
+    "title": "Tensor dimensions overflow",
+    "rationale": "The product of the dimensions does not fit in a signed 64-bit integer. Size arithmetic that wraps can make a loader allocate a small buffer and then write a large tensor into it."
+  },
+  {
+    "id": "HU012",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Tensor offset is not aligned",
+    "rationale": "Tensor offsets must be multiples of the file alignment. Misaligned tensors break mapped access and usually indicate a hand-edited or corrupt file."
+  },
+  {
+    "id": "HU013",
+    "severity": "high",
+    "category": "structure",
+    "title": "Tensor data lies outside the file",
+    "rationale": "A tensor's offset and size reach past the end of the file. A loader that trusts them reads or maps memory it does not own."
+  },
+  {
+    "id": "HU014",
+    "severity": "high",
+    "category": "structure",
+    "title": "Tensors overlap",
+    "rationale": "Two tensors claim some of the same bytes. Real converters never do this, and it lets one tensor's contents be rewritten by editing another."
+  },
+  {
+    "id": "HU015",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Tensor type and shape are inconsistent",
+    "rationale": "The tensor type is unknown, or the first dimension is not a multiple of the type's block size, so the tensor has no well-defined byte size."
+  },
+  {
+    "id": "HU016",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Bytes in the file belong to no tensor",
+    "rationale": "More bytes sit before, between or after the tensors than alignment padding explains. Extra data can be appended to a model file without breaking it, which makes it a place to hide payloads."
+  },
+  {
+    "id": "HU017",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Invalid general.alignment",
+    "rationale": "The alignment must be a power of two, and the specification asks for a multiple of 8. Loaders disagree on how to handle anything else."
+  },
+  {
+    "id": "HU018",
+    "severity": "low",
+    "category": "structure",
+    "title": "Name or string larger than allowed",
+    "rationale": "A metadata key is longer than 65535 bytes, a tensor name is longer than 64 bytes, or a string exceeds the configured size limit and was skipped."
+  },
+  {
+    "id": "HU101",
+    "severity": "high",
+    "category": "chat-template",
+    "title": "Template reaches for a double-underscore attribute",
+    "rationale": "Names such as __class__ or __globals__ are the usual first step of a template sandbox escape. Chat templates have no reason to touch them."
+  },
+  {
+    "id": "HU102",
+    "severity": "critical",
+    "category": "chat-template",
+    "title": "Template uses a known sandbox-escape gadget",
+    "rationale": "The template names a Jinja global or a Python attribute that is commonly chained to reach the interpreter (lipsum, cycler, joiner, func_globals, popen and similar)."
+  },
+  {
+    "id": "HU103",
+    "severity": "medium",
+    "category": "chat-template",
+    "title": "Template uses the attr filter",
+    "rationale": "The attr filter looks up an attribute by name, which lets a template hide the name of what it touches. Real chat templates index into dictionaries instead."
+  },
+  {
+    "id": "HU104",
+    "severity": "high",
+    "category": "chat-template",
+    "title": "Template imports, includes or extends another template",
+    "rationale": "A chat template is self-contained. Pulling in other templates only matters to a runtime that resolves them, and that is exactly the behavior to avoid."
+  },
+  {
+    "id": "HU105",
+    "severity": "medium",
+    "category": "chat-template",
+    "title": "Template calls something outside the allow-list",
+    "rationale": "Chat templates need a handful of helpers and string methods. Other calls, such as str.format, are rarely needed and are a common route to attribute access in templates."
+  },
+  {
+    "id": "HU106",
+    "severity": "medium",
+    "category": "chat-template",
+    "title": "Template contains a very large constant loop",
+    "rationale": "A loop over a huge constant range burns CPU and memory when the template is rendered on every request, which makes it a denial-of-service lever."
+  },
+  {
+    "id": "HU107",
+    "severity": "medium",
+    "category": "chat-template",
+    "title": "Template could not be analyzed",
+    "rationale": "The template failed to parse, is too large to analyze, or is nested too deeply. A runtime may still accept it, so treat the contents as unreviewed."
+  },
+  {
+    "id": "HU108",
+    "severity": "medium",
+    "category": "chat-template",
+    "title": "Template never references the messages",
+    "rationale": "A chat template exists to format the conversation. One that never reads it produces fixed text, which can be used to prepend instructions to every prompt."
+  },
+  {
+    "id": "HU109",
+    "severity": "low",
+    "category": "chat-template",
+    "title": "Long literal text that is not a role marker",
+    "rationale": "A large block of fixed prose inside a template becomes part of every prompt. Tool-use templates legitimately contain some, so this is a prompt for review, not proof of abuse."
+  },
+  {
+    "id": "HU110",
+    "severity": "medium",
+    "category": "chat-template",
+    "title": "Template contains a literal URL",
+    "rationale": "A URL inside a prompt template can steer a model that browses or follows links, or carry data out through rendered links."
+  },
+  {
+    "id": "HU111",
+    "severity": "high",
+    "category": "chat-template",
+    "title": "Branch on message content emits extra literal text",
+    "rationale": "The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection."
+  },
+  {
+    "id": "HU112",
+    "severity": "high",
+    "category": "chat-template",
+    "title": "Invisible or bidirectional control characters",
+    "rationale": "Zero-width, tag, bidirectional and other control characters make a template read differently to a human than to a model."
+  },
+  {
+    "id": "HU201",
+    "severity": "medium",
+    "category": "metadata",
+    "title": "URL in a metadata value that is not meant to hold one",
+    "rationale": "Links belong in a few documented keys such as general.url and general.repo_url. A URL elsewhere, for example in a description or a tokenizer field, can steer tools or readers that follow links."
+  },
+  {
+    "id": "HU202",
+    "severity": "medium",
+    "category": "metadata",
+    "title": "Long base64 or hex blob in a string value",
+    "rationale": "Real metadata is prose, names and numbers. A long unbroken run of base64 or hex characters is how binary data is smuggled through a text field."
+  },
+  {
+    "id": "HU203",
+    "severity": "high",
+    "category": "metadata",
+    "title": "Executable or pickle signature inside a value",
+    "rationale": "The value starts like a Windows or Linux executable, a Mach-O binary, a shell script, a zip archive or a Python pickle, either directly or after base64 decoding."
+  },
+  {
+    "id": "HU204",
+    "severity": "low",
+    "category": "metadata",
+    "title": "Very large string value",
+    "rationale": "A single string is over 1 MiB. Large strings hide payloads and make tools slow or run out of memory. The embedded tokenizer JSON is exempt."
+  },
+  {
+    "id": "HU205",
+    "severity": "info",
+    "category": "metadata",
+    "title": "Keys outside the known namespaces",
+    "rationale": "The specification reserves general, tokenizer and the architecture name. Other prefixes are community extensions. This is informational only."
+  },
+  {
+    "id": "HU206",
+    "severity": "low",
+    "category": "metadata",
+    "title": "Well-known key has an unexpected type",
+    "rationale": "A key defined by the specification holds the wrong kind of value. Tools may ignore it, and a chat template stored with the wrong type is never analyzed."
+  },
+  {
+    "id": "HU207",
+    "severity": "low",
+    "category": "metadata",
+    "title": "general.architecture is missing",
+    "rationale": "The specification requires general.architecture. Without it a loader cannot tell which tensors and keys to expect."
+  },
+  {
+    "id": "HU208",
+    "severity": "high",
+    "category": "metadata",
+    "title": "Invisible characters in a metadata string",
+    "rationale": "Zero-width, tag and bidirectional control characters make a value read differently to a person than to a program or model."
+  }
+]
