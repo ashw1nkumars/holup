@@ -2,6 +2,10 @@
 
 Weigh a GGUF model file before you load it.
 
+<p align="center"><img src="docs/identity/reel.svg" alt="holup identity reel" width="100%"></p>
+
+Identity reel, also as [MP4](docs/identity/reel.mp4).
+
 Site: <https://ashw1nkumars.github.io/holup/>
 
 ![holup site: a scan report with the HOL UP stamp](docs/img/site-desktop-hero.png)
