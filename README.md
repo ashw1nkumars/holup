@@ -42,6 +42,7 @@ holup scan models/ --fail-on high             # exit 1 only for high or critical
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup provenance model.gguf --diff            # compare the chat template with the upstream model's
+holup diff a.gguf b.gguf                    # what changed between two files
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
@@ -112,6 +113,39 @@ holup scan models/ --online                   # adds HU113 and HU114 to the scan
 
 A match means the template is the upstream's, not that the upstream is safe. A difference is a
 prompt for review, not proof of tampering: re-quantizers do fix template bugs.
+
+### Compare two files
+
+`holup diff A B` answers "what did this re-upload change?" from the headers alone, so with remote
+targets neither file is downloaded. A and B are each one file: a local path, an `https://` URL or
+an `hf://ORG/REPO[@REV]/PATH` that resolves to exactly one file (if it names several, holup lists
+them and exits `2`). Everything is reported as a change from A to B: "added" means present in B
+only.
+
+```
+holup diff old.gguf new.gguf
+holup diff hf://ORG/REPO/model-Q4_K_M.gguf community-Q4_K_M.gguf --diff
+holup diff a.gguf b.gguf --ignore-quantization --format json
+```
+
+- Compared, in this order: the header (version, alignment, counts, file size, tensor data start,
+  reader problems on one side only), metadata (keys added, removed and changed; long strings and
+  arrays are shown as a length and a SHA-256 prefix, so a changed vocabulary or merges list is
+  caught even at the same length), chat templates (paired by name, with the added, removed and
+  edited text of [provenance](#template-provenance), and `--diff` for the unified diff), the
+  tokenizer (special token ids with their strings, vocabulary size, changed token strings and
+  types, tokens added at the end, special tokens added or removed), tensors (names added and
+  removed, shape and type changes, type counts; offsets are not compared) and the findings of the
+  normal offline scan that only one file has.
+- `--ignore-quantization` skips what legitimately differs between quants of one model:
+  `general.file_type`, `general.quantization_version`, every `quantize.*` key, a
+  `general.size_label` that differs only in case or spaces, tensor type changes and counts, file
+  size and tensor data start. Names, shapes, other metadata, templates and the tokenizer are still
+  compared, and the report says how many differences it ignored.
+- Exit codes like diff(1): `0` no differences, `1` differences, `2` usage or I/O error (including
+  a file that is not GGUF). `--format json` prints the same sections as a document with `a`, `b`
+  and `ignore_quantization`; lists are capped at 200 entries with a `*_count` next to them.
+  Network flags are those of remote scanning.
 
 ### Ignore file
 
