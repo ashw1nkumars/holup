@@ -25,10 +25,13 @@ problems and suspicious chat templates in a form that works for people and for C
 Python 3.12 or newer. The only runtime dependency is `jinja2`, used to parse templates.
 
 ```
-uv tool install git+https://github.com/ashw1nkumars/holup
+uv tool install holup
 ```
 
-or from a checkout: `uv sync` then `uv run holup ...`.
+or `pipx install holup`, or `pip install holup`.
+
+To get unreleased `main`, install from git: `uv tool install git+https://github.com/ashw1nkumars/holup`.
+From a checkout: `uv sync` then `uv run holup ...`.
 
 ## Use
 
@@ -66,7 +69,7 @@ Unknown rule ids are an error, so a typo cannot quietly turn a check off.
 ```yaml
 repos:
   - repo: https://github.com/ashw1nkumars/holup
-    rev: main
+    rev: v0.1.0
     hooks:
       - id: holup
 ```
@@ -74,12 +77,15 @@ repos:
 ### GitHub Actions
 
 ```yaml
-- uses: ashw1nkumars/holup@main
+- uses: ashw1nkumars/holup@v0.1.0
   with:
     paths: models
     fail-on: medium
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
 ```
+
+Pin a release tag or a full commit SHA, not a branch. The hook and the action run on files you
+did not write, so they should not change under you.
 
 ## What it does not do
 
@@ -104,6 +110,22 @@ uv run holup rules --markdown > docs/rules.md    # after changing rules
 The site in `site/` (Vite, React, TypeScript) shows real scanner output. Regenerate its data with
 `uv run python scripts/make_site_samples.py` after changing rules; a test fails if it is stale.
 Then `cd site && npm ci && npm run dev`.
+
+### Releasing
+
+1. Bump `__version__` in `src/holup/__init__.py` and add a `CHANGELOG.md` entry.
+2. Merge to `main`, then tag and push the tag:
+
+```
+git tag -a vX.Y.Z -m "holup X.Y.Z"
+git push origin vX.Y.Z
+```
+
+The release workflow builds, checks that the tag matches the version, publishes to PyPI through
+trusted publishing and creates the GitHub release.
+
+One-time setup: a pending trusted publisher on PyPI for owner `ashw1nkumars`, repo `holup`,
+workflow `release.yml`, environment `pypi`, and a `pypi` environment in the GitHub repo settings.
 
 Tests build GGUF files at run time with a small writer in `tests/gguf_writer.py`. There are no
 binary fixtures in the repository.
