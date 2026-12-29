@@ -2,6 +2,16 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Remote scanning. `scan`, `inspect` and `template` accept `https://` URLs and `hf://ORG/REPO`
+  targets (a repo, a file, an fnmatch glob, or `@REVISION`), fetching only the header, metadata
+  and tensor table with HTTP range requests. New flags `--max-remote-bytes` and `--timeout`.
+- The reader now reads through a byte source, with a prefix source that raises `NeedMoreData`
+  and `parse_source` / `parse_with_fetch` for callers that fetch the file in pieces.
+
 ## 0.1.0
 
 First release.
