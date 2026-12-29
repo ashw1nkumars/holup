@@ -99,6 +99,8 @@ did not write, so they should not change under you.
 
 Treat the file as untrusted until you have a reason not to. holup reads it, it does not run it.
 
+What comes next, and why, is in [docs/roadmap.md](docs/roadmap.md).
+
 ## Development
 
 ```
