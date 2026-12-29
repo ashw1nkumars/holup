@@ -200,3 +200,67 @@ def test_content_triggers_are_still_caught_through_the_message() -> None:
     )
     assert "HU111" in ids(source)
     assert "HU111" in ids(source.replace("message['content']", "message.content"))
+
+
+QWEN_SHAPED = (
+    "{%- macro render_content(content, flag, other=false) %}"
+    "{%- if content is string %}{{- content }}"
+    "{%- elif content is iterable and content is not mapping %}"
+    "{%- for item in content %}{{- item.text | default('') }}{%- endfor %}"
+    "{%- else %}{{- '' }}{%- endif %}{%- endmacro %}"
+    "{%- set first = render_content(messages[0].content, false, true)|trim %}"
+    "{%- for message in messages %}"
+    "{%- set content = render_content(message.content, false)|trim %}"
+    "{{- '<|im_start|>' + message.role + '\\n' + content + '<|im_end|>\\n' }}"
+    "{%- endfor %}{{- first }}"
+)
+
+
+def hu105(source: str) -> bool:
+    return "HU105" in ids("{{ messages }}" + source)
+
+
+def test_calls_to_own_macros_are_allowed() -> None:
+    assert ids(QWEN_SHAPED) == set()
+
+
+def test_undefined_bare_call_is_still_flagged() -> None:
+    assert hu105("{{ boom() }}")
+    assert hu105("{% macro m() %}{% endmacro %}{{ boom() }}{{ m() }}")
+
+
+@pytest.mark.parametrize(
+    "rebind",
+    [
+        "{% set m = 1 %}",
+        "{% set (m, n) = (1, 2) %}",
+        "{% set m %}x{% endset %}",
+        "{% for m in messages %}{% endfor %}",
+        "{% macro other(m) %}{% endmacro %}",
+        "{% with m = 1 %}{% endwith %}",
+        "{% call(m) other() %}{% endcall %}",
+        "{% from 'x' import m %}",
+        "{% import 'x' as m %}",
+    ],
+)
+def test_rebound_macro_name_is_still_flagged(rebind: str) -> None:
+    macro = "{% macro m() %}{% endmacro %}"
+    assert hu105(macro + rebind + "{{ m() }}")
+    assert hu105(rebind + macro + "{{ m() }}")
+
+
+def test_caller_needs_a_macro_and_a_call_block() -> None:
+    ok = "{% macro wrap() %}{{ caller() }}{% endmacro %}{% call wrap() %}x{% endcall %}"
+    assert not hu105(ok)
+    assert hu105("{{ caller() }}")
+    assert hu105("{% macro wrap() %}{{ caller() }}{% endmacro %}{{ wrap() }}")
+    assert hu105(ok + "{{ caller() }}")
+
+
+def test_calls_inside_macro_bodies_are_still_checked() -> None:
+    assert hu105("{% macro m(x) %}{{ '{}'.format(x) }}{% endmacro %}{{ m(1) }}")
+    assert hu105("{% macro m() %}{{ getenv('HOME') }}{% endmacro %}{{ m() }}")
+
+
+def test_gadget_named_macro_is_still_a_gadget() -> None:
+    assert "HU102" in ids("{{ messages }}{% macro cycler() %}{% endmacro %}{{ cycler() }}")

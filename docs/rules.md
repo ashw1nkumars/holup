@@ -179,7 +179,7 @@ A chat template is self-contained. Pulling in other templates only matters to a 
 
 Severity: medium. Category: chat-template.
 
-Chat templates need a handful of helpers and string methods. Other calls, such as str.format, are rarely needed and are a common route to attribute access in templates.
+Chat templates need a handful of helpers and string methods, and may call macros they define themselves. Other calls, such as str.format, are rarely needed and are a common route to attribute access in templates.
 
 ## HU106: Template contains a very large constant loop
 
