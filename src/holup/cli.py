@@ -151,6 +151,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_remote_flags(prov)
 
+    diff = sub.add_parser("diff", help="compare two GGUF files from their headers alone")
+    diff.add_argument("a", metavar="A", help="a file, URL or hf:// target naming one file")
+    diff.add_argument("b", metavar="B", help="a file, URL or hf:// target naming one file")
+    diff.add_argument("--format", choices=("text", "json"), default="text")
+    diff.add_argument(
+        "--ignore-quantization",
+        action="store_true",
+        help="ignore what differs between quants of one model (see the README)",
+    )
+    diff.add_argument(
+        "--diff", action="store_true", help="show the unified diff of changed chat templates"
+    )
+    _add_remote_flags(diff)
+
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
     rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
@@ -442,6 +456,55 @@ def _cmd_provenance(args: argparse.Namespace) -> int:
     return EXIT_USAGE if EXIT_USAGE in codes else max(codes)
 
 
+def _single_target(raw: str, options: RemoteOptions) -> Item | None:
+    """The one file a diff operand names. Prints the problem and returns None otherwise."""
+    problems: list[str] = []
+    items = _expand([raw], options, False, problems.append)
+    if problems:
+        _report_failure(problems[0])
+        return None
+    if len(items) != 1:
+        shown = ", ".join(
+            printable(i.display, 200) for i in items[:20] if isinstance(i, RemoteFile)
+        )
+        _report_failure(
+            f"{printable(raw, 200)} names {len(items)} files, diff needs exactly one: {shown}"
+        )
+        return None
+    return items[0]
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    from holup.diff import build_diff, render_json, render_text
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    items = [_single_target(raw, options) for raw in (args.a, args.b)]
+    if None in items:
+        return EXIT_USAGE
+    results: list[ScanResult] = []
+    for item in items:
+        assert item is not None
+        try:
+            result = _scan_item(item, Limits(), None, options)
+        except OSError as exc:
+            _report_failure(_scan_error(item, exc))
+            return EXIT_USAGE
+        if result.gguf.version is None:
+            first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+            _report_failure(f"{printable(result.path, 200)}: not a GGUF file ({first})")
+            return EXIT_USAGE
+        results.append(result)
+    report = build_diff(
+        results[0], results[1], ignore_quantization=args.ignore_quantization, show_diff=args.diff
+    )
+    sys.stdout.write(
+        render_json(report) if args.format == "json" else render_text(report, args.diff)
+    )
+    return EXIT_FINDINGS if report.differs else EXIT_OK
+
+
 def _cmd_rules(args: argparse.Namespace) -> int:
     if args.markdown:
         sys.stdout.write(rules_markdown())
@@ -473,6 +536,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "inspect": _cmd_inspect,
         "template": _cmd_template,
         "provenance": _cmd_provenance,
+        "diff": _cmd_diff,
         "rules": _cmd_rules,
     }
     handler = handlers.get(args.command)
