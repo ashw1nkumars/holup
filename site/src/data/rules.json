@@ -158,7 +158,7 @@
     "severity": "medium",
     "category": "chat-template",
     "title": "Template calls something outside the allow-list",
-    "rationale": "Chat templates need a handful of helpers and string methods. Other calls, such as str.format, are rarely needed and are a common route to attribute access in templates."
+    "rationale": "Chat templates need a handful of helpers and string methods, and may call macros they define themselves. Other calls, such as str.format, are rarely needed and are a common route to attribute access in templates."
   },
   {
     "id": "HU106",

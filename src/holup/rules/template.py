@@ -59,8 +59,9 @@ CALLS = _r(
     "HU105",
     "Template calls something outside the allow-list",
     Severity.MEDIUM,
-    "Chat templates need a handful of helpers and string methods. Other calls, such as "
-    "str.format, are rarely needed and are a common route to attribute access in templates.",
+    "Chat templates need a handful of helpers and string methods, and may call macros they "
+    "define themselves. Other calls, such as str.format, are rarely needed and are a common "
+    "route to attribute access in templates.",
 )
 BIG_LOOP = _r(
     "HU106",
@@ -265,6 +266,17 @@ def _loops(node: nodes.Node, multiplier: int) -> Iterator[tuple[int, int]]:
             yield from _loops(child, multiplier)
 
 
+def _callable_macros(tree: nodes.Template) -> frozenset[str]:
+    """Names bound only by {% macro %} definitions, so a bare call to them is the macro."""
+    macros = {m.name for m in tree.find_all(nodes.Macro)}
+    rebound = {n.name for n in tree.find_all(nodes.Name) if n.ctx in ("store", "param")}
+    for imp in tree.find_all(nodes.Import):
+        rebound.add(imp.target)
+    for imp in tree.find_all(nodes.FromImport):
+        rebound.update(n if isinstance(n, str) else n[1] for n in imp.names)
+    return frozenset(macros - rebound)
+
+
 def _walk(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
     def at(node: nodes.Node) -> str:
         return f"line {node.lineno}"
@@ -293,9 +305,19 @@ def _walk(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
             yield DUNDER.finding(f"attr filter reaches {printable(name)!r} at {at(node)}", rule_key)
     for node in tree.find_all((nodes.Import, nodes.FromImport, nodes.Include, nodes.Extends)):
         yield IMPORTS.finding(f"{type(node).__name__.lower()} at {at(node)}", rule_key)
+    macros = _callable_macros(tree)
+    has_call_block = any(True for _ in tree.find_all(nodes.CallBlock))
+    in_macro = {id(n) for m in tree.find_all(nodes.Macro) for n in m.find_all(nodes.Call)}
     for node in tree.find_all(nodes.Call):
         func = node.node
-        if isinstance(func, nodes.Name) and func.name in ALLOWED_FUNCTIONS:
+        if isinstance(func, nodes.Name) and func.name in ALLOWED_FUNCTIONS | macros:
+            continue
+        if (
+            isinstance(func, nodes.Name)
+            and func.name == "caller"
+            and has_call_block
+            and id(node) in in_macro
+        ):
             continue
         if isinstance(func, nodes.Getattr) and func.attr in ALLOWED_METHODS:
             continue
