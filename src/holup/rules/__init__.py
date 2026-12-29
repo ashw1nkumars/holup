@@ -2,11 +2,11 @@ from collections.abc import Callable
 
 from holup.findings import Finding, Rule
 from holup.gguf import GGUFFile
-from holup.rules import metadata, structure, template
+from holup.rules import metadata, provenance, structure, template
 
 Check = Callable[[GGUFFile], list[Finding]]
 
-ALL_RULES: tuple[Rule, ...] = structure.RULES + template.RULES + metadata.RULES
+ALL_RULES: tuple[Rule, ...] = structure.RULES + template.RULES + metadata.RULES + provenance.RULES
 CHECKS: tuple[Check, ...] = (structure.check, template.check, metadata.check)
 
 

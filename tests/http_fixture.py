@@ -26,6 +26,8 @@ class Server:
     files: dict[str, bytes] = field(default_factory=dict)  # plain files by name
     repos: dict[tuple[str, str, str], dict[str, bytes]] = field(default_factory=dict)
     raw_api: dict[str, bytes] = field(default_factory=dict)  # "org/repo" -> raw JSON body
+    cards: dict[str, bytes] = field(default_factory=dict)  # "org/repo" -> /api/models body
+    gated: dict[str, str] = field(default_factory=dict)  # "org/repo" -> token that unlocks it
     hits: list[Hit] = field(default_factory=list)
     etag_counter: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -135,6 +137,11 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
                 self.send(404, b"missing")
 
         def api(self, rest: str) -> None:
+            card = re.fullmatch(r"models/([^/]+)/([^/]+)", rest)
+            if card:
+                body = state.cards.get("/".join(card.groups()))
+                self.send(*((200, body, {}) if body is not None else (404, b"{}", {})))
+                return
             match = re.fullmatch(r"models/([^/]+)/([^/]+)/revision/(.+)", rest)
             if not match:
                 self.send(404)
@@ -152,6 +159,10 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
 
         def resolve(self, path: str) -> None:
             org, repo, _, rev, name = path.lstrip("/").split("/", 4)
+            need = state.gated.get(f"{org}/{repo}")
+            if need is not None and self.headers.get(TOKEN_HEADER) != f"Bearer {need}":
+                self.send(401, b"gated")
+                return
             files = state.repos.get((org, repo, rev), {})
             if name in files:
                 target = quote(f"/files/hf/{org}/{repo}/{rev}/{name}")
