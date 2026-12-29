@@ -229,9 +229,11 @@ class _Reader:
             self.problem("oversized_string", f"{what} is {length} bytes", start)
             self.pos += length
             return None
-        self.ensure(self.pos + length)
-        raw = bytes(memoryview(self.buf)[self.pos : self.pos + length])
-        self.pos += length
+        end = self.pos + length
+        if end > self.avail:
+            self.ensure(end)
+        raw = bytes(memoryview(self.buf)[self.pos : end])
+        self.pos = end
         try:
             return raw.decode("utf-8")
         except UnicodeDecodeError:

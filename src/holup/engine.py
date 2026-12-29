@@ -3,8 +3,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from holup.findings import Finding, Severity
-from holup.gguf import GGUFFile, Limits, parse_bytes, parse_path
+from holup.gguf import GGUFFile, Limits, parse_bytes, parse_path, parse_source
 from holup.ignore import IgnoreRules
+from holup.remote import HttpSource, RemoteFile, RemoteOptions
 from holup.rules import CHECKS
 
 MAX_PER_RULE = 20
@@ -16,6 +17,7 @@ class ScanResult:
     gguf: GGUFFile
     findings: list[Finding] = field(default_factory=list)
     suppressed: int = 0
+    fetched: int | None = None  # bytes read over the network, for remote scans
 
     @property
     def worst(self) -> Severity | None:
@@ -60,3 +62,21 @@ def scan_path(
         return ScanResult(str(path), gguf, findings)
     kept = [f for f in findings if not ignore.suppresses(f, path)]
     return ScanResult(str(path), gguf, kept, len(findings) - len(kept))
+
+
+def scan_remote(
+    file: RemoteFile,
+    options: RemoteOptions,
+    limits: Limits | None = None,
+    ignore: IgnoreRules | None = None,
+) -> ScanResult:
+    """Scan a file over HTTP without downloading it. Raises OSError (RemoteError) on failure."""
+    with HttpSource(file.url, options) as source:
+        gguf = parse_source(source, limits, file.display)
+        findings = analyze(gguf)
+        fetched = source.fetched
+    suppressed = 0
+    if ignore is not None:
+        kept = [f for f in findings if not ignore.suppresses(f, file.display)]
+        suppressed, findings = len(findings) - len(kept), kept
+    return ScanResult(file.display, gguf, findings, suppressed, fetched)

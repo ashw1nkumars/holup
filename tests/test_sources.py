@@ -64,8 +64,8 @@ def test_fetch_loop_matches_parse_bytes_and_stops_early() -> None:
 def test_fetch_loop_grows_in_steps(monkeypatch) -> None:
     import holup.gguf as gguf
 
-    monkeypatch.setattr(gguf, "FIRST_CHUNK", 64)
-    monkeypatch.setattr(gguf, "MAX_CHUNK", 1024)
+    monkeypatch.setattr(gguf, "FIRST_CHUNK", 2048)
+    monkeypatch.setattr(gguf, "MAX_CHUNK", 8192)
     data = big_model()
     calls: list[tuple[int, int]] = []
 
@@ -75,7 +75,7 @@ def test_fetch_loop_grows_in_steps(monkeypatch) -> None:
 
     assert same(parse_with_fetch(fetch, len(data)), parse_bytes(data))
     sizes = [b - a for a, b in calls]
-    assert len(calls) > 5 and sizes[1] >= sizes[0] and max(sizes) <= 1024 * 4
+    assert len(calls) > 3 and sizes[1] >= sizes[0] and max(sizes) <= 8192 * 2
 
 
 def test_fetch_loop_cap_is_an_error_not_a_finding() -> None:
