@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Template provenance. `holup provenance TARGET... [--upstream hf://ORG/REPO[@REV]] [--diff]`
+  compares a GGUF's chat templates with the upstream model's (found from the file's base model
+  metadata, the model card or `--upstream`) and reports added and removed text. New rules
+  `HU113` and `HU114`, run by `scan --online` or `scan --upstream`; default scans stay offline.
 - Remote scanning. `scan`, `inspect` and `template` accept `https://` URLs and `hf://ORG/REPO`
   targets (a repo, a file, an fnmatch glob, or `@REVISION`), fetching only the header, metadata
   and tensor table with HTTP range requests. New flags `--max-remote-bytes` and `--timeout`.
