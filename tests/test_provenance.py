@@ -479,3 +479,79 @@ def test_rules_are_listed() -> None:
     assert rule_by_id("HU113").severity.label == "low"
     assert rule_by_id("HU114").severity.label == "medium"
     assert {r.category for r in ALL_RULES if r.id in ("HU113", "HU114")} == {"provenance"}
+
+
+# --- key-like strings, edited strings, templates only in the GGUF -----------------------------
+
+HINT = (
+    '{{- "For each call return a json object with the function name: '
+    '{\\"name\\": <function-name>}" }}'
+)
+
+
+def test_key_like_strings_are_not_text() -> None:
+    keyed = BASE.replace(
+        "{% endfor %}",
+        "{% if m.get('reasoning_content') and 'tool_calls' in m %}{% endif %}{% endfor %}",
+        1,
+    )
+    cmp = compare_templates(keyed, BASE)
+    assert cmp.status == DIFFERENT and cmp.added == () and cmp.removed == ()
+    assert any("reasoning_content" in line for line in cmp.diff)
+    assert template_literals(
+        "{{ 'reasoning_content' }}{{ 'a.b:c-d_e' }}{{ 'two words here' }}"
+    ) == ["two words here"]
+
+
+def test_small_edits_are_modified_not_added() -> None:
+    cmp = compare_templates(HINT.replace('{\\"name', '{{\\"name'), HINT)
+    assert cmp.status == DIFFERENT and cmp.added == () and cmp.removed == ()
+    ((before, after),) = cmp.modified
+    assert "{{" not in before and "{{" in after
+    far = compare_templates(
+        ADDED, BASE.replace("{% endfor %}", "Unrelated old sentence here.{% endfor %}")
+    )
+    assert far.modified == () and far.added == (SENTENCE,) and len(far.removed) == 1
+
+
+def test_modified_text_does_not_fire_hu114(server, work, capsys) -> None:
+    upstream(server, {"chat_template.jinja": HINT})
+    ours = HINT.replace('{\\"name', '{{\\"name')
+    path = write(work, model(ours, base=[f"{server.base}/Qwen/Base"]))
+    code, out, _ = run(capsys, "scan", "--online", path, "--fail-on", "low")
+    assert code == 1 and "HU113" in out and "HU114" not in out
+    _, doc = prov(capsys, path)
+    (tmpl,) = doc["upstreams"][0]["templates"]
+    assert tmpl["added"] == [] and tmpl["modified_count"] == 1 and tmpl["modified"][0]["after"]
+    _, out, _ = run(capsys, "provenance", path)
+    assert "edited text (1)" in out
+
+
+def test_gguf_only_template_is_a_difference(server, work, capsys) -> None:
+    both = [{"name": "default", "template": BASE}, {"name": "rag", "template": TOOL}]
+    upstream(server, {"tokenizer_config.json": cfg(both)})
+    data = model(BASE, named={"extra": TOOL}, base=[f"{server.base}/Qwen/Base"])
+    path = write(work, data)
+    code, out, _ = run(capsys, "scan", "--online", path)
+    assert code == 1 and "HU113" in out and "HU114" in out
+    assert "does not exist in upstream" in out and "[tokenizer.chat_template.extra]" in out
+    code, out, _ = run(capsys, "provenance", path)
+    assert code == 1 and "extra: only in the GGUF" in out and "added text" in out
+    assert "rag: only in the upstream" in out
+
+
+def test_gguf_only_template_without_prose_fires_only_hu113(server, work, capsys) -> None:
+    both = [{"name": "default", "template": BASE}]
+    upstream(server, {"tokenizer_config.json": cfg(both)})
+    path = write(
+        work, model(BASE, named={"extra": "{{ messages }}"}, base=[f"{server.base}/Qwen/Base"])
+    )
+    _, out, _ = run(capsys, "scan", "--online", path, "--fail-on", "low")
+    assert "HU113" in out and "HU114" not in out
+
+
+def test_upstream_without_templates_gives_no_finding_for_named_ones(server, work, capsys) -> None:
+    upstream(server, {"tokenizer_config.json": json.dumps({})})
+    path = write(work, model(BASE, named={"extra": TOOL}, base=[f"{server.base}/Qwen/Base"]))
+    code, out, _ = run(capsys, "scan", "--online", path)
+    assert code == 0 and "HU113" not in out

@@ -49,6 +49,10 @@ MATCHING = (IDENTICAL, EQUIVALENT)
 
 _NAME_SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _LINE_NO = re.compile(r" at line \d+")
+_KEY_LIKE = re.compile(r"[A-Za-z_][A-Za-z0-9_.:-]*")
+SIMILAR = 0.85  # ratio above which an added and a removed string count as one edited string
+MAX_PAIRING = 100  # strings per side considered for pairing
+MAX_PAIRING_CHARS = 4000
 
 
 def label(name: str) -> str:
@@ -61,11 +65,15 @@ def label(name: str) -> str:
 
 @dataclass(frozen=True)
 class TemplateComparison:
-    """How `ours` differs from `theirs`. `added` is text in ours only, `removed` in theirs only."""
+    """How `ours` differs from `theirs`. `added` is text in ours only, `removed` in theirs only.
+
+    A string that changed a little is listed once in `modified`, not in `added` and `removed`.
+    """
 
     status: str  # identical, equivalent or different
     added: tuple[str, ...] = ()
     removed: tuple[str, ...] = ()
+    modified: tuple[tuple[str, str], ...] = ()  # (before, after) for small edits of one string
     introduced: tuple[Finding, ...] = ()  # template-rule findings that only `ours` has
     diff: tuple[str, ...] = ()  # unified diff, theirs to ours, escaped and capped
     diff_lines: int = 0  # lines in the full diff, before the cap
@@ -90,7 +98,8 @@ def template_literals(source: str) -> list[str] | None:
     """Significant literal text in a template, in order and without repeats.
 
     Role and special-token markers are removed first. Strings with fewer than eight characters
-    left, or without a letter or digit, are ignored. None means the template did not parse.
+    left, without a letter or digit, or that are one identifier-like token (a dictionary key or a
+    test argument, not prose) are ignored. None means the template did not parse.
     """
     raw = string_literals(source)
     if raw is None:
@@ -98,9 +107,43 @@ def template_literals(source: str) -> list[str] | None:
     found: dict[str, None] = {}
     for text in raw:
         visible = visible_text(text)
-        if len(visible) >= MIN_LITERAL_CHARS and any(ch.isalnum() for ch in visible):
+        if (
+            len(visible) >= MIN_LITERAL_CHARS
+            and any(ch.isalnum() for ch in visible)
+            and not _KEY_LIKE.fullmatch(visible)
+        ):
             found.setdefault(visible)
     return list(found)
+
+
+def pair_modified(
+    added: list[str], removed: list[str]
+) -> tuple[list[str], list[str], list[tuple[str, str]]]:
+    """Pair each added string with its most similar removed one (ratio of at least 0.85).
+
+    Returns (still added, still removed, [(before, after)]).
+    """
+    free = list(removed)
+    modified: list[tuple[str, str]] = []
+    unpaired: list[str] = []
+    for index, new in enumerate(added):
+        best, best_ratio = None, SIMILAR
+        if index < MAX_PAIRING and len(new) <= MAX_PAIRING_CHARS:
+            for old in free[:MAX_PAIRING]:
+                if len(old) > MAX_PAIRING_CHARS:
+                    continue
+                matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+                if matcher.real_quick_ratio() < best_ratio or matcher.quick_ratio() < best_ratio:
+                    continue
+                ratio = matcher.ratio()
+                if ratio >= best_ratio:
+                    best, best_ratio = old, ratio
+        if best is None:
+            unpaired.append(new)
+        else:
+            free.remove(best)
+            modified.append((best, new))
+    return unpaired, free, modified
 
 
 def unified_diff(
@@ -156,15 +199,18 @@ def compare_templates(
     ours_lits, theirs_lits = template_literals(ours), template_literals(theirs)
     added: list[str] = []
     removed: list[str] = []
+    modified: list[tuple[str, str]] = []
     if ours_lits is not None and theirs_lits is not None:
         ours_set, theirs_set = set(ours_lits), set(theirs_lits)
         added = [t for t in ours_lits if t not in theirs_set]
         removed = [t for t in theirs_lits if t not in ours_set]
+        added, removed, modified = pair_modified(added, removed)
     diff, total = unified_diff(ours, theirs, ours_label, theirs_label)
     return TemplateComparison(
         DIFFERENT,
         tuple(added),
         tuple(removed),
+        tuple(modified),
         introduced_findings(ours, theirs, key),
         diff,
         total,
@@ -474,7 +520,9 @@ def _pair(upstream: UpstreamTemplates, ours: list[OurTemplate]) -> list[PairResu
     for template in ours:
         theirs = upstream.templates.get(template.name)
         if theirs is None:
-            pairs.append(PairResult(template.name, ONLY_GGUF))
+            # The upstream ships templates but not this one: all its text is new.
+            cmp = compare_templates(template.source, "", key=template.key)
+            pairs.append(PairResult(template.name, ONLY_GGUF, cmp))
             continue
         cmp = compare_templates(
             template.source,
@@ -525,22 +573,20 @@ def provenance_findings(report: ProvenanceReport) -> list[Finding]:
     findings: list[Finding] = []
     for template in report.ours:
         results = [
-            (c.upstream, p.comparison)
+            (c.upstream, p.comparison, p.status)
             for c in report.comparisons
             if c.fetched.status == OK
             for p in c.pairs
             if p.name == template.name and p.comparison is not None
         ]
-        if not results or any(cmp.matches for _, cmp in results):
+        if not results or any(cmp.matches for _, cmp, _ in results):
             continue
-        refs = ", ".join(u.ref for u, _ in results)
-        findings.append(
-            DIFFERS.finding(
-                f"template {label(template.name)} differs from upstream {refs}",
-                template.key,
-                template.offset,
-            )
-        )
+        refs = ", ".join(u.ref for u, _, _ in results)
+        if all(status == ONLY_GGUF for _, _, status in results):
+            what = f"template {label(template.name)} does not exist in upstream {refs}"
+        else:
+            what = f"template {label(template.name)} differs from upstream {refs}"
+        findings.append(DIFFERS.finding(what, template.key, template.offset))
         closest = min(results, key=lambda item: len(item[1].added))[1]
         if closest.added:
             first = printable(closest.added[0], 60)
@@ -577,22 +623,28 @@ def _literal_lines(heading: str, items: Iterable[str]) -> list[str]:
 
 def _pair_text(pair: PairResult, show_diff: bool) -> list[str]:
     name = label(pair.name)
-    if pair.comparison is None:
-        what = {
-            ONLY_GGUF: "only in the GGUF, the upstream has no template of this name",
-            ONLY_UPSTREAM: "only in the upstream, the GGUF has no template of this name",
-        }[pair.status]
-        return [f"  {printable(name, 60)}: {what}"]
+    heading = {
+        ONLY_GGUF: "only in the GGUF, the upstream has no template of this name",
+        ONLY_UPSTREAM: "only in the upstream, the GGUF has no template of this name",
+    }.get(pair.status, pair.status)
+    lines = [f"  {printable(name, 60)}: {heading}"]
     cmp = pair.comparison
-    lines = [f"  {printable(name, 60)}: {cmp.status}"]
-    if cmp.status != DIFFERENT:
+    if cmp is None or cmp.status != DIFFERENT:
         return lines
+    if pair.status == ONLY_GGUF:
+        return lines + _literal_lines("added text", cmp.added)
     if not cmp.literals_checked:
         lines.append("    (a template did not parse, so added and removed text is not listed)")
-    if cmp.literals_checked and not cmp.added and not cmp.removed:
+    if cmp.literals_checked and not (cmp.added or cmp.removed or cmp.modified):
         lines.append("    no added or removed text, only template logic or layout changed")
     lines += _literal_lines("added text", cmp.added)
     lines += _literal_lines("removed text", cmp.removed)
+    if cmp.modified:
+        lines.append(f"    edited text ({len(cmp.modified)}):")
+        for before, after in cmp.modified[:MAX_LITERALS_TEXT]:
+            lines += [f"      - {printable(before, 100)!r}", f"      + {printable(after, 100)!r}"]
+        if len(cmp.modified) > MAX_LITERALS_TEXT:
+            lines.append(f"      ... and {len(cmp.modified) - MAX_LITERALS_TEXT} more")
     if cmp.introduced:
         lines.append(f"    findings only in the GGUF template ({len(cmp.introduced)}):")
         for f in sorted(cmp.introduced, key=lambda f: -f.severity):
@@ -649,6 +701,10 @@ def _comparison_dict(cmp: TemplateComparison, show_diff: bool) -> dict[str, obje
         "added_count": len(cmp.added),
         "removed": [t[:1000] for t in cmp.removed[:MAX_LITERALS_JSON]],
         "removed_count": len(cmp.removed),
+        "modified": [
+            {"before": b[:1000], "after": a[:1000]} for b, a in cmp.modified[:MAX_LITERALS_JSON]
+        ],
+        "modified_count": len(cmp.modified),
         "literals_checked": cmp.literals_checked,
         "introduced_findings": [
             {"rule_id": f.rule_id, "severity": f.severity.label, "message": f.message}

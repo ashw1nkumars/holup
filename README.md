@@ -99,8 +99,10 @@ holup scan models/ --online                   # adds HU113 and HU114 to the scan
   `tokenizer_config.json` (first one that has one), and named templates also from
   `additional_chat_templates/NAME.jinja`. Templates are paired by name. Each pair is `identical`,
   `equivalent` (only line endings, trailing whitespace or outer blank lines differ) or
-  `different`, with the added and removed text, findings only the GGUF template has, and with
-  `--diff` a unified diff. Everything is parsed, nothing is rendered.
+  `different`, with the added, removed and edited text (prose only: single identifier-like
+  strings such as dictionary keys are ignored, and a string that changed a little is listed as
+  edited, not added), findings only the GGUF template has, and with `--diff` a unified diff.
+  A template that only the GGUF has, when the upstream ships others, counts as different. Everything is parsed, nothing is rendered.
 - `HU113` (low): the template differs from the upstream's. `HU114` (medium): it adds text the
   upstream template does not have. They run only with `scan --online` or `--upstream`; a default
   scan stays offline. An upstream that cannot be fetched (gated, private, missing) is a note on
