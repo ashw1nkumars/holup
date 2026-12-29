@@ -1,0 +1,24 @@
+# Changelog
+
+All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## 0.1.0
+
+First release.
+
+### Added
+
+- A bounds-checked, memory-mapped GGUF reader. A malformed file produces findings, not a crash.
+- Structure rules `HU001` to `HU018`, chat-template rules `HU101` to `HU112` and metadata rules
+  `HU201` to `HU208`, each with a stable id, a severity and a written rationale
+  (`docs/rules.md`, or `holup rules`).
+- Chat templates are parsed to a Jinja syntax tree and analyzed. They are never rendered.
+- Commands `scan`, `inspect`, `template` and `rules`.
+- Text, JSON and SARIF 2.1.0 output, and `--fail-on` for CI.
+- A `.holupignore` file to ignore a rule everywhere or for matching files.
+- A pre-commit hook and a composite GitHub Action.
+
+### Fixed
+
+- `HU105` no longer flags calls to macros that a chat template defines itself. This was a false
+  positive on the stock Qwen3.5 9B GGUF.

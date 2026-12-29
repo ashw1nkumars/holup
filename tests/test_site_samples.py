@@ -1,7 +1,12 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
+if not (ROOT / "scripts" / "make_site_samples.py").exists():
+    pytest.skip("the site generator is not in the source distribution", allow_module_level=True)
+
 SPEC = importlib.util.spec_from_file_location(
     "make_site_samples", ROOT / "scripts" / "make_site_samples.py"
 )
