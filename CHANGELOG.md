@@ -14,6 +14,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `holup bom TARGET... [--output FILE] [--hash]` writes a CycloneDX 1.6 ML-BOM with one
+  `machine-learning-model` component per file: name, license (SPDX id when it is one), supplier,
+  base models as pedigree, external references, `holup:` properties (parameter count,
+  quantization, header SHA-256, finding counts) and hashes (from the Hub for `hf://` targets,
+  with `--hash` for local files). The test suite validates every BOM against the vendored schema.
+- `holup verify TARGET... (--against hf://ORG/REPO[@REV][/PATH] | --sha256 HEX)` streams the
+  SHA-256 of local files and compares it with the Hub's LFS hash or the one given, and checks
+  `hf-cache://` snapshots and `ollama://` blobs without flags. Exit `0` match, `1` mismatch, `2`
+  error or not verifiable.
 - Local model stores. `ollama://`, `lmstudio://`, `hf-cache://` and `llamacpp://` targets (and
   `scan --ollama --lmstudio --hf-cache --llamacpp --stores`) scan the models Ollama, LM Studio,
   the Hugging Face cache and llama.cpp hold, named the way the store names them. `holup stores`
