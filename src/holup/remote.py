@@ -95,6 +95,7 @@ class RemoteOptions:
     timeout: float = DEFAULT_TIMEOUT
     token: str | None = field(default=None, repr=False)
     endpoint: str = DEFAULT_ENDPOINT
+    implicit_token_disabled: bool = False
     max_tail_bytes: int = DEFAULT_TAIL_BYTES  # for unclaimed regions; 0 turns the tail check off
 
     @classmethod
@@ -105,23 +106,53 @@ class RemoteOptions:
         env: Mapping[str, str] | None = None,
         max_tail_bytes: int | None = None,
     ) -> Self:
-        """Read HF_ENDPOINT and HF_TOKEN. Raises ValueError for an unusable endpoint."""
+        """Read HF_ENDPOINT and the token. Raises ValueError for an unusable endpoint.
+
+        The token follows huggingface_hub: HF_TOKEN, HUGGING_FACE_HUB_TOKEN, then the file at
+        HF_TOKEN_PATH (default $HF_HOME/token, HF_HOME defaulting to ~/.cache/huggingface).
+        HF_HUB_DISABLE_IMPLICIT_TOKEN turns all of that off.
+        """
         env = os.environ if env is None else env
         endpoint = (env.get("HF_ENDPOINT") or DEFAULT_ENDPOINT).rstrip("/")
         parts = urlsplit(endpoint)
         if not _allowed(parts):
             raise ValueError("HF_ENDPOINT must be an https URL (http only for localhost)")
-        token = env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN") or None
+        disabled = env.get("HF_HUB_DISABLE_IMPLICIT_TOKEN", "").upper() in _TRUE_VALUES
+        token = None if disabled else _find_token(env)
         return cls(
             max_bytes if max_bytes is not None else DEFAULT_MAX_BYTES,
             timeout if timeout is not None else DEFAULT_TIMEOUT,
             token,
             endpoint,
+            disabled,
             max_tail_bytes if max_tail_bytes is not None else DEFAULT_TAIL_BYTES,
         )
 
     def sends_token_to(self, parts: SplitResult) -> bool:
         return self.token is not None and _origin(parts) == _origin(urlsplit(self.endpoint))
+
+
+_TRUE_VALUES = frozenset({"1", "ON", "YES", "TRUE"})
+
+
+def _clean_token(text: str | None) -> str | None:
+    return (text or "").replace("\r", "").replace("\n", "").strip() or None
+
+
+def _find_token(env: Mapping[str, str]) -> str | None:
+    token = _clean_token(env.get("HF_TOKEN") or env.get("HUGGING_FACE_HUB_TOKEN"))
+    if token:
+        return token
+    home = env.get("HF_HOME") or os.path.join(
+        env.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
+        "huggingface",
+    )
+    path = os.path.expanduser(env.get("HF_TOKEN_PATH") or os.path.join(home, "token"))
+    try:
+        with open(path, "rb") as handle:
+            return _clean_token(handle.read(4096).decode("utf-8", "ignore"))
+    except OSError:
+        return None
 
 
 def _allowed(parts: SplitResult) -> bool:
@@ -209,13 +240,37 @@ def _open(url: str, headers: Mapping[str, str], options: RemoteOptions) -> _Resp
     raise AssertionError("unreachable")
 
 
-def _http_error(resp: _Response, authed: bool) -> RemoteError:
+def _remote_reason(resp: _Response) -> str:
+    """The Hub's X-Error-Code and X-Error-Message, as one short printable line."""
+    parts = []
+    for name in ("X-Error-Code", "X-Error-Message"):
+        value = (resp.header(name) or "")[:400]
+        value = "".join(ch if ch.isprintable() else " " for ch in value)
+        value = " ".join(value.split())
+        if value:
+            parts.append(value)
+    text = ": ".join(parts)
+    return text if len(text) <= 240 else text[:237] + "..."
+
+
+def _http_error(resp: _Response, options: RemoteOptions) -> RemoteError:
     import http.client
 
     reason = http.client.responses.get(resp.status, "error")
     hint = ""
     if resp.status in (401, 403):
-        hint = " (private or gated? set HF_TOKEN)" if not authed else " (access denied)"
+        why = _remote_reason(resp)
+        if options.token is None:
+            if options.implicit_token_disabled:
+                how = "no token sent, HF_HUB_DISABLE_IMPLICIT_TOKEN is set"
+            else:
+                how = (
+                    "no token sent; holup reads HF_TOKEN, then the file at HF_TOKEN_PATH "
+                    "or $HF_HOME/token (run `hf auth login` or set HF_TOKEN)"
+                )
+        else:
+            how = "a token was sent; a fine-grained token needs read access to gated repos"
+        hint = f" ({why + '; ' if why else ''}{how})"
     elif resp.status == 429:
         hint = " (rate limited, try again later)"
     return RemoteError(f"HTTP {resp.status} {reason}{hint}", resp.status)
@@ -226,7 +281,7 @@ def fetch_bytes(url: str, options: RemoteOptions, max_bytes: int, accept: str = 
     resp = _open(url, {"Accept": accept}, options)
     try:
         if resp.status != 200:
-            raise _http_error(resp, options.token is not None)
+            raise _http_error(resp, options)
         body = resp.read(max_bytes + 1)
     finally:
         resp.close()
@@ -337,10 +392,10 @@ class HttpSource:
             elif resp.status == 416:
                 match = _UNSATISFIED.fullmatch(resp.header("Content-Range") or "")
                 if not match or int(match.group(1)) != 0:
-                    raise _http_error(resp, self.options.token is not None)
+                    raise _http_error(resp, self.options)
                 self.size = 0
             else:
-                raise _http_error(resp, self.options.token is not None)
+                raise _http_error(resp, self.options)
         finally:
             if not keep_open:
                 resp.close()
@@ -381,7 +436,7 @@ class HttpSource:
                     else RemoteError("server stopped honouring Range requests")
                 )
             if resp.status != 206:
-                raise _http_error(resp, self.options.token is not None)
+                raise _http_error(resp, self.options)
             first, end, total = self._content_range(resp)
             if total != self.size:
                 raise self._changed()
