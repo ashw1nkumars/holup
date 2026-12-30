@@ -68,6 +68,25 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The reader now reads through a byte source, with a prefix source that raises `NeedMoreData`
   and `parse_source` / `parse_with_fetch` for callers that fetch the file in pieces.
 
+### Fixed
+
+False positives found by the corpus run (see `docs/corpus.md`).
+
+- `HU015` and `HU016` know the sizes of NVFP4, Q1_0 and Q2_0 and of the retired Q4_0_4_4,
+  Q4_0_4_8, Q4_0_8_8 and IQ4_NL_4_4 types, and `HU016` no longer reports bytes next to a tensor
+  whose size is unknown, which `HU015` already reports.
+- `HU306` accepts missing multi-token-prediction blocks: the last `nextn_predict_layers` indices
+  may be absent, and a file that holds only those blocks is not missing the earlier ones.
+- `HU201` allows URLs in `general.dataset.N.url`, `.repo_url` and `.doi`, as for
+  `general.base_model.N.*`.
+- `HU105` allows the `strftime` method on values. `strftime_now` is unchanged.
+- `HU114` ignores text that is only passed to `raise_exception`, which the model never sees,
+  and text that is not prose (schema punctuation such as `,properties:{`).
+- `HU111` reads a negated test (`not in`, `!=`) by its else branch: text added when the trigger
+  is absent is default behavior, not a trigger.
+- `HU405` skips files that hold only multi-token-prediction blocks (draft heads), which never
+  tokenize a prompt.
+
 ## 0.1.0
 
 First release.

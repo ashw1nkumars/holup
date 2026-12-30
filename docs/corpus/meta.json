@@ -1,16 +1,16 @@
 {
-  "date": "2026-12-30T01:41:26Z",
+  "date": "2026-12-30T02:01:26Z",
   "holup_version": "0.1.0",
-  "holup_commit": "e16324a131b4af579cd8722b49f39bad934c9894",
+  "holup_commit": "7b05779af484adb86d9f8cd1ae89ec32c46ec9c4",
   "selection_query": "/api/models?filter=gguf&sort=downloads&direction=-1",
   "per_repo_files": "largest Q4_K_M, else smallest single file, else first shard of the smallest split model; plus one mmproj file when present",
   "limit": 200,
   "offset": 0,
   "last_run": {
-    "wall_seconds": 165.1,
+    "wall_seconds": 299.0,
     "requests": 1505,
     "retried": 4,
-    "seconds_backing_off": 200.0,
+    "seconds_backing_off": 809.0,
     "files_scanned": 305
   },
   "counts": {
@@ -19,10 +19,10 @@
     "files_with_errors": 0,
     "repos_gated": 0,
     "repos_without_gguf": 0,
-    "files_with_findings_offline": 77,
-    "files_with_findings_online": 117,
-    "files_failing_offline": 29,
-    "files_failing_online": 37,
+    "files_with_findings_offline": 54,
+    "files_with_findings_online": 103,
+    "files_failing_offline": 4,
+    "files_failing_online": 9,
     "bytes_fetched": 2544207876
   },
   "template_outcomes": {
