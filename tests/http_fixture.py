@@ -36,6 +36,7 @@ class Server:
     blobs_status: int | None = None  # fail ?blobs=true listings with this status
     blob_patch: dict[str, dict] = field(default_factory=dict)  # "org/repo/name" -> entry overrides
     listing: list[list[dict]] = field(default_factory=list)  # pages of /api/models
+    error_headers: dict[str, str] = field(default_factory=dict)  # sent with /error/N and gated 401s
     flaky: dict[str, int] = field(default_factory=dict)  # path prefix -> 429s left to send
     hits: list[Hit] = field(default_factory=list)
     etag_counter: int = 0
@@ -147,7 +148,7 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
             elif kind == "insecure":
                 self.send(302, b"", {"Location": "http://example.com/x.gguf?sig=SECRETSIG"})
             elif kind == "error":
-                self.send(int(rest), b"nope")
+                self.send(int(rest), b"nope", dict(state.error_headers))
             elif kind == "api":
                 self.api(rest)
             elif path.count("/") >= 5 and "/resolve/" in path:
@@ -212,7 +213,7 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
             org, repo, _, rev, name = path.lstrip("/").split("/", 4)
             need = state.gated.get(f"{org}/{repo}")
             if need is not None and self.headers.get(TOKEN_HEADER) != f"Bearer {need}":
-                self.send(401, b"gated")
+                self.send(401, b"gated", dict(state.error_headers))
                 return
             files = state.repos.get((org, repo, rev), {})
             if name in files:

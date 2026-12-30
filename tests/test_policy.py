@@ -559,13 +559,13 @@ def test_ignore_file_knows_the_policy_rule_ids(work, capsys) -> None:
     (work / "m.gguf").write_bytes(model())
     (work / ".holupignore").write_text("".join(f"HU60{n}\n" for n in range(1, 9)))
     assert run(capsys, "scan", "m.gguf")[0] == EXIT_OK
-    (work / ".holupignore").write_text("HU609\n")
+    (work / ".holupignore").write_text("HU699\n")
     code, _, err = run(capsys, "scan", "m.gguf")
     assert code == EXIT_USAGE and "unknown rule" in err
 
 
 def test_policy_rules_are_cataloged() -> None:
-    ids = [f"HU60{n}" for n in range(1, 9)]
+    ids = [f"HU60{n}" for n in range(1, 10)]
     rules = [rule_by_id(i) for i in ids]
     assert all(r is not None and r.category == "policy" for r in rules)
     assert len({r.id for r in ALL_RULES}) == len(ALL_RULES)

@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from holup.baseline import Baseline, BaselineEntry, resolve_baseline
 from holup.engine import ScanResult
 from holup.findings import Severity
 from holup.gguf import Limits
@@ -26,6 +27,7 @@ from holup.pipeline import (
 from holup.policy import Policy
 from holup.remote import RemoteOptions
 from holup.report import render_json, render_sarif, render_text
+from holup.suppress import SuppressedFinding
 from holup.textutil import printable
 
 
@@ -49,6 +51,9 @@ class FileResult:
     path: str
     findings: tuple[ReportFinding, ...] = ()
     suppressed: int = 0  # findings dropped by the ignore file
+    baselined: int = 0  # findings already in the baseline (`findings` holds the new ones)
+    suppressions: tuple[SuppressedFinding, ...] = ()  # hidden by [[suppress]], with reasons
+    fixed: tuple[BaselineEntry, ...] = ()  # in the baseline but gone from the file
     size: int | None = None
     error: str | None = None
     failed: bool = False  # a finding at or above this file's threshold
@@ -73,6 +78,9 @@ class Report:
                     for f in r.findings
                 ),
                 r.suppressed,
+                len(r.baselined),
+                tuple(r.suppressions),
+                tuple(r.fixed),
                 r.gguf.size,
                 None,
                 fails(r, fail_on, policy),
@@ -86,6 +94,16 @@ class Report:
     @property
     def findings(self) -> list[ReportFinding]:
         return [f for file in self.files for f in file.findings]
+
+    @property
+    def fixed(self) -> list[BaselineEntry]:
+        """Baseline entries whose findings are gone from the files scanned."""
+        return [e for file in self.files for e in file.fixed]
+
+    @property
+    def baselined(self) -> int:
+        """How many findings the baseline absorbed."""
+        return sum(file.baselined for file in self.files)
 
     @property
     def worst(self) -> Severity | None:
@@ -150,11 +168,13 @@ def check(
     fail_on: str | None = None,
     online: bool = False,
     ignore_file: str | Path | IgnoreRules | None = None,
+    baseline: Baseline | str | Path | None = None,
     upstream: str | None = None,
     by_magic: bool = False,
     verify_blobs: bool = False,
     max_remote_bytes: int | None = None,
     timeout: float | None = None,
+    max_tail_bytes: int | None = None,
     max_string_bytes: int | None = None,
     max_array_length: int | None = None,
     max_array_depth: int | None = None,
@@ -168,15 +188,18 @@ def check(
     `policy`: None finds `holup.toml` (or `[tool.holup]`) in the working directory, False uses
     none, a path loads that file, a parsed `Policy` is used as given. `fail_on` is a severity or
     "none" and wins over the policy's. `ignore_file` defaults to `.holupignore` if present.
+    `baseline` is a file from `holup baseline create`: its findings move out of `findings` (see
+    `FileResult.baselined` and `.fixed`) and only new findings can fail the report.
     `online` compares chat templates with the upstream model's (needs network).
 
     Raises ValueError for unusable options (no targets, an unknown severity, a bad policy or
-    ignore file, a bad `HF_ENDPOINT`) and OSError for an ignore file that cannot be read.
+    ignore file or baseline, a bad `HF_ENDPOINT`) and OSError for an ignore file that cannot be
+    read.
     """
     if not targets:
         raise ValueError("give at least one target")
     settings = ScanSettings(
-        options=RemoteOptions.from_env(max_remote_bytes, timeout),
+        options=RemoteOptions.from_env(max_remote_bytes, timeout, max_tail_bytes=max_tail_bytes),
         limits=Limits(
             **{
                 k: v
@@ -190,6 +213,7 @@ def check(
         ),
         ignore=resolve_ignore(ignore_file),
         policy=resolve_policy(policy),
+        baseline=resolve_baseline(baseline),
         fail_on=fail_on,
         online=online,
         upstream=parse_upstream(upstream) if upstream else None,
@@ -206,11 +230,13 @@ def require_clean(
     fail_on: str | None = None,
     online: bool = False,
     ignore_file: str | Path | IgnoreRules | None = None,
+    baseline: Baseline | str | Path | None = None,
     upstream: str | None = None,
     by_magic: bool = False,
     verify_blobs: bool = False,
     max_remote_bytes: int | None = None,
     timeout: float | None = None,
+    max_tail_bytes: int | None = None,
     max_string_bytes: int | None = None,
     max_array_length: int | None = None,
     max_array_depth: int | None = None,
@@ -222,11 +248,13 @@ def require_clean(
         fail_on=fail_on,
         online=online,
         ignore_file=ignore_file,
+        baseline=baseline,
         upstream=upstream,
         by_magic=by_magic,
         verify_blobs=verify_blobs,
         max_remote_bytes=max_remote_bytes,
         timeout=timeout,
+        max_tail_bytes=max_tail_bytes,
         max_string_bytes=max_string_bytes,
         max_array_length=max_array_length,
         max_array_depth=max_array_depth,

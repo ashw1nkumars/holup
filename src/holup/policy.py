@@ -16,6 +16,7 @@ import re
 import tomllib
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
+from datetime import date
 from pathlib import Path
 
 from holup.engine import ScanResult
@@ -26,8 +27,9 @@ from holup.ignore import IgnoreRules, path_matches
 from holup.licenses import normalize_license
 from holup.provenance import DIFFERENT, MATCH, ONLY_GGUF, ProvenanceReport, label
 from holup.remote import human_size
+from holup.rules import ALL_RULES, rule_by_id
 from holup.rules import policy as rules
-from holup.rules import rule_by_id
+from holup.suppress import SuppressedFinding, Suppression
 from holup.textutil import printable
 
 POLICY_FILE = "holup.toml"
@@ -39,6 +41,7 @@ TABLE_KEYS = (*TOP_KEYS, "override")
 LIST_KEYS = ("licenses", "architectures", "quantized-by", "sources", "file-types")
 REQUIRE_KEYS = ("license", "base-model", "source", "provenance", "max-size")
 OVERRIDE_KEYS = ("paths", "fail-on", "severity")
+SUPPRESS_KEYS = ("rule", "path", "reason", "owner", "expires")
 PROVENANCE_MODES = ("match", "known")
 
 
@@ -94,6 +97,7 @@ class Policy:
     deny: Lists = field(default_factory=Lists)
     require: Require = field(default_factory=Require)
     overrides: tuple[Override, ...] = ()
+    suppressions: tuple[Suppression, ...] = ()
 
     @property
     def runs_provenance(self) -> bool:
@@ -347,8 +351,62 @@ def _parse_override(reader: _Reader, value: object, where: str) -> Override:
     return Override(paths, fail_on, levels)
 
 
-def parse_policy(document: dict[str, object], origin: str, base: Path, root: str) -> Policy:
-    """Validate the `[policy]` table (as a dict). Raises PolicyError naming the key."""
+def _parse_suppress(reader: _Reader, value: object, where: str, number: int) -> Suppression:
+    table = reader.table(value, where)
+    reader.keys(table, SUPPRESS_KEYS, where)
+    for key in ("rule", "reason"):
+        if key not in table:
+            raise reader.error(where, f"missing key {key!r}: every suppression needs a reason")
+    rule = reader.text(table["rule"], f"{where}.rule").strip().upper()
+    problem = _glob_problem(rule)
+    if problem is not None:
+        raise reader.error(f"{where}.rule", f"bad pattern {rule!r}: {problem}")
+    if not any(fnmatch.fnmatchcase(r.id, rule) for r in ALL_RULES):
+        raise reader.error(f"{where}.rule", f"{rule!r} matches no rule")
+    reason = reader.text(table["reason"], f"{where}.reason").strip()
+    path = owner = expires = None
+    if "path" in table:
+        (path,) = reader.globs([table["path"]], f"{where}.path")
+    if "owner" in table:
+        owner = reader.text(table["owner"], f"{where}.owner").strip()
+    if "expires" in table:
+        raw = table["expires"]
+        if isinstance(raw, date) and not hasattr(raw, "hour"):
+            expires = raw
+        elif isinstance(raw, str):
+            try:
+                expires = date.fromisoformat(raw.strip())
+            except ValueError:
+                raise reader.error(
+                    f"{where}.expires", f"not an ISO date (YYYY-MM-DD): {raw!r}"
+                ) from None
+        else:
+            raise reader.error(
+                f"{where}.expires", f"expected a date such as 2027-01-31, found {_kind(raw)}"
+            )
+    return Suppression(number, rule, reason, path, owner, expires)
+
+
+def _parse_suppressions(origin: str, prefix: str, value: object) -> tuple[Suppression, ...]:
+    reader = _Reader(origin, prefix)
+    if not isinstance(value, list):
+        raise reader.error("", "expected an array of tables, write [[suppress]] for each")
+    return tuple(
+        _parse_suppress(reader, item, f"[{n}]", n) for n, item in enumerate(value, start=1)
+    )
+
+
+def parse_policy(
+    document: dict[str, object],
+    origin: str,
+    base: Path,
+    root: str,
+    suppress: object = None,
+    suppress_prefix: str = "suppress",
+) -> Policy:
+    """Validate the `[policy]` table (as a dict). Raises PolicyError naming the key.
+
+    `suppress` is the raw `[[suppress]]` array, which lives beside the policy table."""
     reader = _Reader(origin, root)
     reader.keys(document, TABLE_KEYS, "")
     fields: dict[str, object] = {}
@@ -377,6 +435,8 @@ def parse_policy(document: dict[str, object], origin: str, base: Path, root: str
         fields["overrides"] = tuple(
             _parse_override(reader, item, f".override[{n}]") for n, item in enumerate(items, 1)
         )
+    if suppress is not None:
+        fields["suppressions"] = _parse_suppressions(origin, suppress_prefix, suppress)
     return Policy(origin=origin, base=base, root=root, **fields)  # type: ignore[arg-type]
 
 
@@ -406,12 +466,20 @@ def load_policy(path: str | Path, explicit: bool = True) -> Policy | None:
             if explicit:
                 raise PolicyError(f"{shown}: no [tool.holup] table")
             return None
-        return parse_policy(_as_table(table, shown, "tool.holup"), shown, base, "tool.holup")
+        body = dict(_as_table(table, shown, "tool.holup"))
+        suppress = body.pop("suppress", None)
+        return parse_policy(body, shown, base, "tool.holup", suppress, "tool.holup.suppress")
     for key in document:
-        if key != "policy":
-            raise PolicyError(f"{shown}: {key}: unknown key (only a [policy] table is recognized)")
+        if key not in ("policy", "suppress"):
+            raise PolicyError(
+                f"{shown}: {key}: unknown key (only [policy] and [[suppress]] are recognized)"
+            )
     return parse_policy(
-        _as_table(document.get("policy", {}), shown, "policy"), shown, base, "policy"
+        _as_table(document.get("policy", {}), shown, "policy"),
+        shown,
+        base,
+        "policy",
+        document.get("suppress"),
     )
 
 
@@ -643,6 +711,55 @@ def apply_policy(
     result.findings = adjust(policy, result.path, result.findings + new)
 
 
+def apply_suppressions(policy: Policy, result: ScanResult, today: date | None = None) -> None:
+    """Hide the findings `[[suppress]]` entries cover, recording each with its reason, in place.
+
+    An expired entry hides nothing. It adds one `HU609` finding per file it would have matched.
+    """
+    if not policy.suppressions:
+        return
+    day = today or date.today()
+    target = Path(result.path)
+    live = [
+        s
+        for s in policy.suppressions
+        if s.path is None or path_matches(s.path, target, policy.base)
+    ]
+    kept: list[Finding] = []
+    lapsed: dict[int, tuple[Suppression, int]] = {}
+    for finding in result.findings:
+        hit = None
+        for entry in live:
+            if not entry.matches_rule(finding):
+                continue
+            if entry.expired(day):
+                seen = lapsed.get(entry.number, (entry, 0))[1]
+                lapsed[entry.number] = (entry, seen + 1)
+            elif hit is None:
+                hit = entry
+        if hit is None:
+            kept.append(finding)
+        else:
+            result.suppressions.append(
+                SuppressedFinding(finding, hit.reason, hit.owner, hit.expires)
+            )
+    for number in sorted(lapsed):
+        entry, count = lapsed[number]
+        noun = "finding" if count == 1 else "findings"
+        owner = f", owner {printable(entry.owner, 80)}" if entry.owner else ""
+        message = (
+            f"{entry.describe()} expired on {entry.expires}{owner}, so {count} {noun} "
+            f"in this file {'is' if count == 1 else 'are'} reported again; reason was: "
+            f"{printable(entry.reason, 200)}"
+        )
+        kept += adjust(
+            policy,
+            result.path,
+            [rules.SUPPRESSION_EXPIRED.finding(message, f"suppress[{number}]")],
+        )
+    result.findings = kept
+
+
 # ---------------------------------------------------------------------------------------------
 # Showing it.
 
@@ -698,12 +815,27 @@ def effective_toml(policy: Policy) -> str:
                 f"{k} = {_toml_value(_level(v))}" for k, v in override.severity.items()
             )
             lines.append(f"severity = {{ {body} }}")
+    for entry in policy.suppressions:
+        lines += ["", "[[suppress]]", f"rule = {_toml_value(entry.rule)}"]
+        if entry.path is not None:
+            lines.append(f"path = {_toml_value(entry.path)}")
+        lines.append(f"reason = {_toml_value(entry.reason)}")
+        if entry.owner is not None:
+            lines.append(f"owner = {_toml_value(entry.owner)}")
+        if entry.expires is not None:
+            lines.append(f"expires = {entry.expires.isoformat()}")
     return "\n".join(lines) + "\n"
 
 
 def effective_dict(policy: Policy) -> dict[str, object]:
-    document = tomllib.loads(effective_toml(policy))["policy"]
-    return {"origin": policy.origin, "policy": document}
+    loaded = tomllib.loads(effective_toml(policy))
+    out: dict[str, object] = {"origin": policy.origin, "policy": loaded["policy"]}
+    if "suppress" in loaded:
+        out["suppress"] = [
+            {k: v.isoformat() if isinstance(v, date) else v for k, v in e.items()}
+            for e in loaded["suppress"]
+        ]
+    return out
 
 
 # ---------------------------------------------------------------------------------------------
@@ -757,4 +889,14 @@ fail-on = "medium"
 # paths = ["models/experimental/*"]
 # fail-on = "high"
 # severity = { HU111 = "critical" }
+
+# Accept one known finding, with a reason. `rule` is an id or a glob, `path` is optional and
+# matches like an override path. After `expires` (an ISO date) the entry stops suppressing and
+# the scan reports HU609. This table sits at the top level of holup.toml, outside [policy].
+# [[suppress]]
+# rule = "HU205"
+# path = "models/legacy/*"
+# reason = "vendor template, reviewed in SEC-123"
+# owner = "ml-platform"
+# expires = 2027-06-30
 """

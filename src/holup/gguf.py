@@ -72,6 +72,7 @@ class ArrayValue:
     prefix: bytes = b""  # first bytes of an 8-bit array, kept to recognise embedded files
     digest: str | None = None  # SHA-256 (hex) of the element bytes; None if not computable
     beyond_cap: bool = False  # items kept past `keep_array_items` (token arrays)
+    data_offset: int | None = None  # file offset of the elements of an 8-bit array
 
 
 @dataclass(frozen=True)
@@ -290,12 +291,14 @@ class _Reader:
             else:
                 items = None
             prefix = b""
+            data_offset = None
             if width == 1 and elem_type != BOOL:
                 prefix = bytes(memoryview(self.buf)[self.pos : self.pos + min(length, 16)])
+                data_offset = self.pos
             self.pos += length * width
             digest = self.digest(start, skipped)
             return ArrayValue(
-                elem_type, length, items, prefix, digest, beyond and items is not None
+                elem_type, length, items, prefix, digest, beyond and items is not None, data_offset
             )
         for index in range(length):
             element = self.value(elem_type, depth + 1, f"{what}[{index}]")

@@ -6,6 +6,42 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Hidden payload detection. holup now identifies what the bytes no tensor claims (after the last
+  tensor, between tensors, before the first one) and long binary metadata values actually are,
+  using magic numbers with header checks: PE, ELF, Mach-O (thin and universal), Java class, ZIP and
+  JAR, tar, gzip, zlib, bzip2, xz, 7-Zip, RAR, Python pickle, shell, Python and PowerShell scripts,
+  and base64 text that decodes to one of these. New category `payload` with rules `HU701` to
+  `HU706` (executable, archive, script, pickle, high-entropy blob, region not inspected). A
+  payload finding replaces `HU016` for its region and `HU202` and `HU203` for a metadata value.
+- Remote scans fetch the unclaimed regions with extra range requests, bounded by the new
+  `--max-tail-bytes` (default 2M, tail first, the start and end of a large region; 0 turns it
+  off). The bytes count in the fetched figure, and text output says how many were for this. The
+  browser scanner does the same. `holup.check(max_tail_bytes=...)` sets it from Python.
+- `holup carve FILE --output DIR` writes each identified region as an inert `.bin` file (owner
+  read/write only) with a JSON manifest of offsets, lengths, SHA-256 and identification.
+- `HU016` findings now carry the offset of the unclaimed region.
+- Baselines. `holup baseline create TARGET... [--output FILE]` records the current findings in a
+  sorted, diff-friendly JSON file with a stable fingerprint per finding (rule, file identity and
+  the finding's location or message; never byte offsets or severities). `holup scan --baseline
+  FILE` reports only new findings, counts baselined ones, lists fixed ones and applies
+  `--fail-on` to new findings only. `holup baseline update [--prune]` and `scan --update-baseline`
+  rewrite the file. SARIF results carry `baselineState` (`new`, `unchanged`, `absent`). Also
+  available as `--baseline` on `holup guard`, `holup.check(..., baseline=...)` and the
+  `baseline` input of the GitHub Action.
+- Annotated suppressions. `[[suppress]]` entries in `holup.toml` (or `[[tool.holup.suppress]]`)
+  with `rule` (id or glob), `path`, a required `reason`, `owner` and an `expires` date. A missing
+  reason is a configuration error (exit 2). An expired entry stops suppressing and raises
+  `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
+  marked with `suppressions` in SARIF. `.holupignore` is unchanged.
+- `holup sanitize FILE --output OUT [--dry-run] [--format json]` writes a cleaned copy of a local
+  GGUF file: it removes bytes after the last tensor (padding kept), strips invisible and
+  bidirectional control characters from metadata strings and chat templates, and with options
+  closes gaps between tensors (`--remove-gaps`), zeroes unclaimed bytes (`--zero-unclaimed`) and
+  replaces chat templates from a file or from the upstream model (`--template-file`,
+  `--template-from-upstream`). The input is never modified, the output is written atomically and
+  verified byte by byte, tensor data is streamed, and a file that needs no change is copied
+  byte for byte. Remote targets are refused.
+- `holup.gguf_write`, a GGUF writer (value encoders, header helpers, `write_gguf`).
 - Chat-template rules `HU115` to `HU119` for literal text a template writes that tells a user or
   an agent to run downloaded or decoded code (`HU115`), read bytes out of the model file
   (`HU116`), open a reverse shell or destroy data (`HU117`), send conversation content to a URL
@@ -23,6 +59,26 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `fold`, used by `HU111` and the other template rules, now handles filters, string methods and
   formatting too, so a trigger string built with `join` or `replace` is still seen.
+
+### Fixed
+
+- `hf-cache://` and `holup verify hf-cache://` now work on caches written by huggingface_hub 2.x,
+  where snapshot files link to repository blobs that link on into the cache-wide shared blob
+  folder. Link chains must stay inside the cache root; a link that leaves it is still refused.
+  `holup verify hf-cache://` checks against the repository blob name (the Hub's LFS SHA-256).
+- `llamacpp://` reads the Hugging Face layout that recent llama.cpp writes into `LLAMA_CACHE` and
+  names those files `llamacpp://ORG/REPO@REV/FILE.gguf`; the flat layout of older builds still
+  works. `holup stores` and the README say that llama.cpp b8498 and later download into the
+  Hugging Face cache when `LLAMA_CACHE` is unset, which `hf-cache://` covers.
+- `lmstudio://` reads the models folder from `downloadsFolder` in `~/.lmstudio/settings.json`
+  (ignored when missing or malformed) and the bundled embedding model, named
+  `lmstudio://bundled/PUBLISHER/REPO/FILE.gguf`.
+- Remote scans now find the Hugging Face token the way `huggingface_hub` does: `HF_TOKEN`,
+  `HUGGING_FACE_HUB_TOKEN`, the file at `HF_TOKEN_PATH`, then `$HF_HOME/token`
+  (`~/.cache/huggingface/token`, written by `hf auth login`). `HF_HUB_DISABLE_IMPLICIT_TOKEN`
+  is honoured. The token still goes only to the endpoint's own origin.
+- HTTP 401 and 403 errors show the Hub's own reason (`X-Error-Code`, `X-Error-Message`), say
+  whether a token was sent and how holup looks for one, and mention fine-grained token access.
 
 ## 0.2.0
 

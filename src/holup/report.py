@@ -11,6 +11,7 @@ from holup.findings import Finding, Severity
 from holup.remote import human_size, is_remote
 from holup.rules import ALL_RULES
 from holup.stores import is_store
+from holup.suppress import SuppressedFinding
 from holup.textutil import printable
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -45,23 +46,52 @@ def render_text(results: list[ScanResult]) -> str:
     for result in sorted(results, key=lambda r: r.path):
         lines.append(printable(result.path, 200))
         if result.fetched is not None:
+            tail = (
+                f", {human_size(result.tail_fetched)} of it to inspect unclaimed bytes"
+                if result.tail_fetched
+                else ""
+            )
             lines.append(
-                f"  fetched {human_size(result.fetched)} of {human_size(result.gguf.size)}"
+                f"  fetched {human_size(result.fetched)} of {human_size(result.gguf.size)}{tail}"
             )
         if not result.findings:
-            lines.append("  clean")
+            lines.append("  no new findings" if result.baseline_applied else "  clean")
         for f in _ordered(result.findings):
             where = f" [{printable(f.location, 80)}]" if f.location else ""
             lines.append(f"  {f.rule_id} {f.severity.label:<8} {printable(f.message, 200)}{where}")
         if result.suppressed:
             lines.append(f"  ({result.suppressed} ignored by the ignore file)")
+        for s in sorted(result.suppressions, key=lambda s: (s.finding.rule_id, s.finding.message)):
+            lines.append(f"  suppressed {s.finding.rule_id}: {printable(s.reason, 200)}{_who(s)}")
+        if result.baselined:
+            lines.append(f"  ({len(result.baselined)} already in the baseline)")
+        for entry in result.fixed:
+            where = f" [{printable(entry.location, 80)}]" if entry.location else ""
+            lines.append(f"  fixed since the baseline: {entry.rule_id}{where}")
     counts = _summary(results)
     total = sum(counts.values())
     parts = ", ".join(f"{counts[s.label]} {s.label}" for s in reversed(Severity) if counts[s.label])
     detail = f" ({parts})" if parts else ""
     plural = "file" if len(results) == 1 else "files"
-    lines.append(f"{len(results)} {plural} scanned, {total} findings{detail}")
+    active = any(r.baseline_applied for r in results)
+    kind = "new findings" if active else "findings"
+    summary = f"{len(results)} {plural} scanned, {total} {kind}{detail}"
+    if active:
+        known = sum(len(r.baselined) for r in results)
+        fixed = sum(len(r.fixed) for r in results)
+        summary += f", {known} baselined, {fixed} fixed"
+    suppressed = sum(len(r.suppressions) for r in results)
+    if suppressed:
+        summary += f", {suppressed} suppressed"
+    lines.append(summary)
     return "\n".join(lines) + "\n"
+
+
+def _who(s: SuppressedFinding) -> str:
+    bits = [f"owner {printable(s.owner, 80)}"] if s.owner else []
+    if s.expires:
+        bits.append(f"expires {s.expires}")
+    return f" ({', '.join(bits)})" if bits else ""
 
 
 def _finding_dict(f: Finding) -> dict[str, object]:
@@ -75,28 +105,50 @@ def _finding_dict(f: Finding) -> dict[str, object]:
     }
 
 
-def render_json(results: list[ScanResult]) -> str:
-    files = [
-        {
-            "path": r.path,
-            "size": r.gguf.size,
-            "gguf_version": r.gguf.version,
-            "findings": [_finding_dict(f) for f in _ordered(r.findings)],
-            "suppressed": r.suppressed,
-        }
-        for r in sorted(results, key=lambda r: r.path)
-    ]
-    counts = _summary(results)
-    document = {
-        "tool": "holup",
-        "version": __version__,
-        "files": files,
-        "summary": {
-            "files": len(results),
-            "findings": sum(counts.values()),
-            "by_severity": {s.label: counts[s.label] for s in reversed(Severity)},
-        },
+def _suppression_dict(s: SuppressedFinding) -> dict[str, object]:
+    return {
+        **_finding_dict(s.finding),
+        "reason": s.reason,
+        "owner": s.owner,
+        "expires": s.expires.isoformat() if s.expires else None,
     }
+
+
+def _file_dict(r: ScanResult) -> dict[str, object]:
+    out: dict[str, object] = {
+        "path": r.path,
+        "size": r.gguf.size,
+        "gguf_version": r.gguf.version,
+        "findings": [_finding_dict(f) for f in _ordered(r.findings)],
+        "suppressed": r.suppressed,
+        "suppressions": [
+            _suppression_dict(s)
+            for s in sorted(r.suppressions, key=lambda s: (s.finding.rule_id, s.finding.message))
+        ],
+    }
+    if r.baseline_applied:
+        out["baselined"] = len(r.baselined)
+        out["fixed"] = [e.to_dict() for e in r.fixed]
+    return out
+
+
+def render_json(results: list[ScanResult]) -> str:
+    files = [_file_dict(r) for r in sorted(results, key=lambda r: r.path)]
+    counts = _summary(results)
+    summary: dict[str, object] = {
+        "files": len(results),
+        "findings": sum(counts.values()),
+        "by_severity": {s.label: counts[s.label] for s in reversed(Severity)},
+    }
+    if any(r.suppressions for r in results):
+        summary["suppressions"] = sum(len(r.suppressions) for r in results)
+    if any(r.baseline_applied for r in results):
+        summary["baseline"] = {
+            "new": summary["findings"],
+            "baselined": sum(len(r.baselined) for r in results),
+            "fixed": sum(len(r.fixed) for r in results),
+        }
+    document = {"tool": "holup", "version": __version__, "files": files, "summary": summary}
     return json.dumps(document, indent=2, ensure_ascii=True) + "\n"
 
 
@@ -126,23 +178,73 @@ def _sarif_rules() -> list[dict[str, object]]:
     ]
 
 
-def render_sarif(results: list[ScanResult]) -> str:
+def _sarif_result(
+    path: str,
+    rule_id: str,
+    severity: Severity,
+    message: str,
+    location: str | None,
+    offset: int | None,
+    state: str | None = None,
+    suppression: SuppressedFinding | None = None,
+) -> dict[str, object]:
     index = {rule.id: i for i, rule in enumerate(ALL_RULES)}
+    text = message if not location else f"{message} [{location}]"
+    physical: dict[str, object] = {"artifactLocation": {"uri": _uri(path)}}
+    if offset is not None:
+        physical["region"] = {"byteOffset": offset, "byteLength": 1}
+    out: dict[str, object] = {
+        "ruleId": rule_id,
+        "ruleIndex": index[rule_id],
+        "level": SARIF_LEVEL[severity],
+        "message": {"text": text},
+        "locations": [{"physicalLocation": physical}],
+    }
+    if state is not None:
+        out["baselineState"] = state
+    if suppression is not None:
+        out["suppressions"] = [
+            {"kind": "external", "status": "accepted", "justification": suppression.reason}
+        ]
+    return out
+
+
+def render_sarif(results: list[ScanResult]) -> str:
     sarif_results = []
     for result in sorted(results, key=lambda r: r.path):
-        for f in _ordered(result.findings):
-            text = f.message if not f.location else f"{f.message} [{f.location}]"
-            physical: dict[str, object] = {"artifactLocation": {"uri": _uri(result.path)}}
-            if f.offset is not None:
-                physical["region"] = {"byteOffset": f.offset, "byteLength": 1}
+        active = result.baseline_applied
+        shown = [(f, "new" if active else None, None) for f in _ordered(result.findings)]
+        shown += [(f, "unchanged", None) for f in _ordered(result.baselined)]
+        shown += [
+            (s.finding, None, s)
+            for s in sorted(
+                result.suppressions, key=lambda s: (s.finding.rule_id, s.finding.message)
+            )
+        ]
+        for f, state, suppression in shown:
             sarif_results.append(
-                {
-                    "ruleId": f.rule_id,
-                    "ruleIndex": index[f.rule_id],
-                    "level": SARIF_LEVEL[f.severity],
-                    "message": {"text": text},
-                    "locations": [{"physicalLocation": physical}],
-                }
+                _sarif_result(
+                    result.path,
+                    f.rule_id,
+                    f.severity,
+                    f.message,
+                    f.location,
+                    f.offset,
+                    state,
+                    suppression,
+                )
+            )
+        for entry in result.fixed:
+            sarif_results.append(
+                _sarif_result(
+                    result.path,
+                    entry.rule_id,
+                    Severity.parse(entry.severity),
+                    entry.message,
+                    entry.location,
+                    None,
+                    "absent",
+                )
             )
     document = {
         "$schema": SARIF_SCHEMA,

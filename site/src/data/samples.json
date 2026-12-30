@@ -15,7 +15,8 @@
             "size": 960,
             "gguf_version": 3,
             "findings": [],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -55,7 +56,8 @@
                 "offset": 215
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -127,7 +129,8 @@
                 "offset": 215
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -167,7 +170,8 @@
                 "offset": 8
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -212,10 +216,11 @@
                 "category": "structure",
                 "message": "64 bytes follow the last tensor",
                 "location": null,
-                "offset": null
+                "offset": 384
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {

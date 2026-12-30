@@ -48,9 +48,11 @@ holup template model.gguf --show              # chat templates and their finding
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
 holup provenance model.gguf --diff            # compare the chat template with the upstream model's
 holup diff a.gguf b.gguf                      # what changed between two files
+holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
@@ -123,12 +125,56 @@ and an error for that target. It is never reported as a finding.
 
 - Plain `http://` is refused except for localhost. Redirects (Hugging Face sends files to a CDN)
   are followed up to five times, and `--timeout` sets the per-request timeout (default 30 s).
-- `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent as a bearer token only to the Hugging Face
-  host, `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
+- The Hugging Face token is found the way `huggingface_hub` finds it: `HF_TOKEN`, then
+  `HUGGING_FACE_HUB_TOKEN`, then the file at `HF_TOKEN_PATH`, which defaults to `$HF_HOME/token`
+  (`~/.cache/huggingface/token`, where `hf auth login` writes it). `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`
+  turns all of that off. The token is sent as a bearer token only to the Hugging Face host,
+  `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
+- On a 401 or 403 holup shows the reason the Hub gives (`X-Error-Code` and `X-Error-Message`), says
+  whether a token was sent and where it looks for one, and reminds you that a fine-grained token
+  needs read access to gated repos.
 - Reports name the target without its query string, so signed links are not printed.
+- Bytes that no tensor claims are read too, but only a bounded amount (see "Hidden payloads").
 - It still reads no tensor data. A clean remote scan says nothing about the weights, and the
   bytes you scanned are not pinned: download the file later and it could differ, so scan what you
   actually load.
+
+### Hidden payloads
+
+A loader reads the header, the metadata and the tensors, so bytes after the last tensor, between
+tensors or in a long binary metadata value are never used. A file can carry a Windows or Linux
+executable there and still load, and hosting scanners that skip very large files will not look.
+holup finds the bytes no tensor claims (past the padding that alignment explains) and identifies
+them by magic number plus header checks, not by two-byte guesses: PE (a valid PE header), ELF,
+Mach-O (thin and universal), Java class, ZIP and JAR, tar, gzip, zlib, bzip2, xz, 7-Zip, RAR,
+Python pickle, and shell, Python and PowerShell scripts, also when they are base64 text. It
+checks long byte-array and string metadata values the same way. Zero padding and small gaps
+produce nothing.
+
+| rule | finding | severity |
+| --- | --- | --- |
+| HU701 | executable code | critical |
+| HU702 | archive or compressed stream | high |
+| HU703 | script | high |
+| HU704 | Python pickle (critical when it imports os, subprocess and the like) | high |
+| HU705 | 4 KiB or more of random-looking data matching no format | medium |
+| HU706 | unclaimed bytes were not read (remote scan, tail check off or out of budget) | info |
+
+A payload finding replaces HU016 for its region, and HU202 and HU203 for a metadata value, so one
+problem is reported once; HU016 still reports unclaimed bytes holup cannot identify. A local scan
+reads every region (hashing it in full, inspecting the first and last MiB). A remote scan fetches
+the unclaimed regions with extra range requests, at most `--max-tail-bytes` per file (default 2M,
+tail first; a larger region contributes its start and its end; `0` turns the check off and HU706
+says so). The bytes count in the "fetched" figure and text output shows how many were for this.
+Real models have no unclaimed bytes, so the check costs nothing for them. A payload hidden in the
+middle of a region larger than the budget is not seen; scan a local copy for a full read. The
+browser scanner does the same with the same budget.
+
+`holup carve FILE --output DIR` writes each identified region and metadata value to `DIR` as
+`.bin` files (owner read/write only, never executable, named from offsets) with a `manifest.json`
+holding offsets, lengths, SHA-256, entropy and what each piece was identified as. Nothing is run
+or unpacked. It exits `1` when it wrote something, `0` when there was nothing to carve, and works
+on local files only. `--max-region-bytes` cuts very long regions (default 256M) and marks them.
 
 ### Instructions aimed at agents in a chat template
 
@@ -243,14 +289,18 @@ holup stores [--format json]                  # roots, model and file counts, si
 holup scan models/ --by-magic                 # also take files without .gguf that start with GGUF
 ```
 
-- Roots: `$OLLAMA_MODELS` or `~/.ollama/models`; `~/.lmstudio/models` and the legacy
+- Roots: `$OLLAMA_MODELS` or `~/.ollama/models`; `~/.lmstudio/models` (or the `downloadsFolder` in `~/.lmstudio/settings.json`, tried first), the legacy
   `~/.cache/lm-studio/models`; `$HF_HUB_CACHE`, `$HF_HOME/hub` or `~/.cache/huggingface/hub`;
-  `$LLAMA_CACHE` or `~/Library/Caches/llama.cpp` (macOS) or `~/.cache/llama.cpp`. A store that is
-  not there is a note on stderr. A name that matches nothing exits `2`, like a missing path.
+  `$LLAMA_CACHE` or `~/Library/Caches/llama.cpp` (macOS) or `~/.cache/llama.cpp`. llama.cpp b8498
+  and later downloads (`-hf`) into the Hugging Face cache unless `LLAMA_CACHE` is set, so
+  `hf-cache://` covers them; `llamacpp://` then only finds older builds' flat files. With
+  `LLAMA_CACHE` set, recent builds write the Hugging Face layout there and `llamacpp://` names
+  those files like `hf-cache://` does. A store that is not there is a note on stderr. A name that matches nothing exits `2`, like a missing path.
 - Names: `ollama://llama3.2:1b` (the default registry and `library/` are left out),
-  `lmstudio://PUBLISHER/REPO/file.gguf`, `hf-cache://ORG/REPO@abc1234/file.gguf` (the first seven
+  `lmstudio://PUBLISHER/REPO/file.gguf` (the embedding model LM Studio bundles under
+  `~/.lmstudio/.internal/bundled-models` is `lmstudio://bundled/PUBLISHER/REPO/file.gguf`), `hf-cache://ORG/REPO@abc1234/file.gguf` (the first seven
   characters of the snapshot commit; with several snapshots a note says which one `refs/main`
-  points to) and `llamacpp://file.gguf`. They are used in text, JSON and SARIF.
+  points to) and `llamacpp://file.gguf` (or `llamacpp://ORG/REPO@abc1234/file.gguf` for the hub layout). They are used in text, JSON and SARIF.
 - Ollama packages carry more than the GGUF. Every GGUF layer is scanned (`#projector` and
   `#adapter` are added to the name), and the text layers are checked: `HU501` (high) invisible
   characters in the template, system prompt or messages, `HU502` (medium) a URL in the system
@@ -263,7 +313,8 @@ holup scan models/ --by-magic                 # also take files without .gguf th
 - Manifests are untrusted. A manifest over 1 MiB, malformed JSON, a digest that is not
   `sha256:` and 64 lowercase hex digits, or a blob or manifest that resolves outside the store
   is refused for that model with exit `2`; the rest of the store is still scanned. The same
-  goes for a Hugging Face cache link that leaves its repository folder. Nothing in a store is
+  goes for a Hugging Face cache link chain that leaves the cache root (links through the
+  cache-wide shared blob folder of huggingface_hub 2.x are fine). Nothing in a store is
   written.
 
 ### AI-BOM
@@ -322,7 +373,9 @@ holup verify ollama://llama3.2:1b                             # against the blob
   file; several matches are an error that lists them. A size that differs from the Hub's is
   reported as a mismatch before any hashing. Files the Hub stores without LFS publish no SHA-256
   and are reported as not verifiable.
-- `hf-cache://` checks each snapshot file at that snapshot's commit. `ollama://` checks each
+- `hf-cache://` checks each snapshot file against the name of its repository blob, which is the
+  Hub's LFS SHA-256 (no network needed). Files copied without links have no blob name and are
+  checked against the Hub listing at that snapshot's commit. `ollama://` checks each
   GGUF blob against the digest in its name, the same check as `HU504` with `--verify-blobs`.
   Other stores need `--against` or `--sha256`.
 - Each file is `match`, `mismatch` (with both hashes) or `not verifiable`, followed by a summary.
@@ -331,6 +384,48 @@ holup verify ollama://llama3.2:1b                             # against the blob
 
 A match proves the bytes are the ones the Hub lists now. It does not say the publisher's upload
 is safe, and the Hub hash is only as trustworthy as the Hub and your connection to it.
+
+### Write a cleaned copy
+
+`holup sanitize FILE --output OUT` writes a cleaned copy of a local GGUF file. It never
+modifies the input. Remote targets (`https://`, `hf://`, stores) are refused: download the file
+first, and check the download with `holup verify`.
+
+```
+holup sanitize model.gguf --dry-run                     # report what would change, write nothing
+holup sanitize model.gguf -o clean.gguf                 # drop the tail, strip invisible characters
+holup sanitize model.gguf -o clean.gguf --remove-gaps   # also close gaps between tensors
+holup sanitize model.gguf -o clean.gguf --template-from-upstream --upstream hf://ORG/REPO
+holup sanitize model.gguf -o clean.gguf --template-file my.jinja
+```
+
+- By default it removes every byte after the last tensor's padding (the place appended
+  executables and archives hide) and strips zero-width, bidirectional, tag and control characters
+  (what `HU208` and `HU112` report) from metadata strings, string arrays and chat templates.
+  Newlines, carriage returns and tabs are kept. `--keep-tail` and `--keep-invisible` switch these off.
+- `--remove-gaps` closes unclaimed gaps between tensors by rewriting tensor offsets, each tensor
+  kept at an aligned offset. `--zero-unclaimed` instead overwrites unclaimed bytes with zeros and
+  leaves every offset alone. Both need a layout holup can size completely (known tensor types, no
+  overlaps, nothing past the end of the file); otherwise they are an error, and the default tail
+  removal is skipped with a note.
+- Chat templates are replaced only when asked: `--template-file [NAME=]FILE` uses the text of a
+  file, `--template-from-upstream` takes the upstream model's template for every template the
+  file has and the upstream ships (the upstream is `--upstream`, else found as in `provenance`;
+  this needs the network). The new text is analyzed, never rendered, and any rule ids it
+  triggers are listed.
+- Tokenizer vocabulary arrays (`tokenizer.ggml.*`) and metadata keys are never rewritten, even
+  when they hold invisible characters, because that would change the vocabulary. They are
+  reported as left alone. Strings that are not valid UTF-8 are kept byte for byte.
+- Every metadata entry keeps its type and position, and every unchanged entry keeps its exact
+  bytes. Tensor data is streamed in 8 MiB chunks, never held in memory and never recomputed.
+  A file that needs no change is copied byte for byte.
+- The copy goes to a temporary file in the output directory and is renamed into place, so a
+  failure leaves no partial output. OUT may not be the input (symlinks and hard links are
+  resolved) and an existing OUT needs `--force`. After writing, the file is read back and every
+  byte is compared with the plan, tensor by tensor, unless `--no-verify` is given.
+- `--dry-run` prints the same report without writing, `--format json` makes it machine readable.
+  Exit codes: `0` written (or a dry run with nothing to change), `1` a dry run that would change
+  something, `2` an error such as an unreadable file or an unsatisfiable option.
 
 ### Policy as code
 
@@ -343,7 +438,7 @@ apply. A realistic file is in [examples/holup.toml](examples/holup.toml).
 ```toml
 [policy]
 fail-on = "medium"              # the --fail-on flag, when given, wins
-violation-severity = "high"     # severity of HU601 to HU608
+violation-severity = "high"     # severity of HU601 to HU608 (HU609 is medium)
 
 [policy.severity]               # any rule: info, low, medium, high, critical or "off"
 HU205 = "off"
@@ -417,6 +512,61 @@ holup policy init [--output holup.toml]              # a commented starter; neve
 The GitHub Action takes the file as `policy:` (see below), and the pre-commit hook finds
 `holup.toml` by itself because hooks run from the repository root.
 
+### Baselines and suppressions
+
+To adopt holup in CI without fixing every existing finding first, record what is there now and
+fail only on what is new.
+
+```
+holup baseline create models --output holup-baseline.json   # commit this file
+holup scan models --baseline holup-baseline.json            # fails on new findings only
+holup baseline update models                                # accept the current state
+holup baseline update models --prune                        # only drop fixed entries
+```
+
+- `scan --baseline FILE` prints new findings as usual and counts the rest as baselined.
+  `--fail-on` (or the policy's) applies to new findings only. Entries whose finding is gone from
+  a scanned file are reported as fixed in the summary; entries of files that were not scanned
+  are left alone. `scan --baseline FILE --update-baseline` rewrites the file after the scan and
+  exits 0. `holup guard` takes `--baseline` too, and `holup.check(..., baseline=FILE)` does the
+  same in Python (`FileResult.baselined`, `Report.fixed`).
+- The file is JSON, sorted, with no timestamp and one finding per line, so a diff shows what
+  changed. Each entry has a `fingerprint`, the `file`, the `rule_id`, the `severity` and the
+  `message` (and `location` when there is one). The fingerprint is a SHA-256 of the rule id,
+  the file identity and the evidence. The identity is the path relative to the baseline file's
+  directory, or the name of a store or URL target (`ollama://llama3.2:1b`), so a store model
+  whose blob changed keeps it. The evidence is the finding's location (a metadata key, a tensor
+  or a template) when it has one, else its message. Byte offsets, severities and ordering are
+  not part of it, so unrelated edits to a file do not make old findings look new. Renaming a
+  local file does: its findings are new under the new name.
+- Policy findings are part of the baseline, and so is `HU609`. Findings hidden by `.holupignore`
+  or `[[suppress]]` are not recorded, so they show up as fixed if they were baselined before.
+- SARIF output sets `baselineState` on every result when a baseline is given: `new`,
+  `unchanged` for baselined findings and `absent` for fixed ones, so GitHub code scanning shows
+  the difference. JSON adds `baselined` and `fixed` per file and a `baseline` summary.
+
+A suppression says why a finding is accepted, who owns it and when to look again. Entries go in
+`holup.toml` (or `[[tool.holup.suppress]]` in `pyproject.toml`), outside the `[policy]` table:
+
+```toml
+[[suppress]]
+rule = "HU205"                 # a rule id or a glob such as "HU2*"; required
+path = "models/legacy/*"       # optional, matched like a policy override path
+reason = "vendor template, reviewed in SEC-123"   # required
+owner = "ml-platform"          # optional
+expires = 2027-06-30           # optional ISO date, valid through that day
+```
+
+- A missing or empty `reason`, an unknown key, a rule that matches nothing or a bad date is a
+  configuration error: the scan exits 2 and names the entry.
+- Suppressed findings are not reported or counted against `--fail-on`. They are counted in the
+  summary, printed with their reason in text, listed with reason, owner and expiry in JSON
+  (`suppressions`), and emitted in SARIF with `suppressions` of kind `external` and the
+  reason as justification.
+- After `expires` the entry stops suppressing. The findings it covered are reported again, with
+  one `HU609` finding per file naming the entry, and a note is printed on stderr.
+- `.holupignore` works exactly as before. `--no-policy` also skips suppressions.
+
 ### Ignore file
 
 `.holupignore` in the working directory is read automatically, or pass `--ignore-file`.
@@ -451,6 +601,7 @@ repos:
     fail-on: medium
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
     policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present
+    baseline: holup-baseline.json   # optional, fail only on findings not in the baseline
 ```
 
 Leave `fail-on` unset to use the policy's `fail-on`; a value there overrides the policy.
@@ -522,6 +673,9 @@ Pyodide inside a Web Worker, so the page stays responsive. A file is read with `
 with 1 MiB and growing as the parser asks for more, so a multi-gigabyte model costs a few MiB. The
 bytes stay in the browser: nothing is uploaded, and the page shows how much was read. A holup JSON
 report dropped on the page is recognised by its content and shown as before.
+
+When the file has bytes no tensor claims, the page also reads up to 2 MiB of them (the start and
+end of a large region) to look for hidden payloads, and counts them in the bytes read.
 
 Limits: the page reads at most 256 MiB of a local file and 128 MiB of a remote one, and says so when
 a file needs more (use the command line tool). Links work for public files on `huggingface.co` as
