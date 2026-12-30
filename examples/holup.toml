@@ -1,0 +1,51 @@
+# A realistic holup policy for a team that runs open-weight models in production.
+# Save it as holup.toml next to your models (or in the repository root); `holup scan` reads it
+# automatically. `holup policy check` validates it and prints it with the defaults filled in.
+#
+# Unknown keys, wrong types, unknown rule ids and bad sizes or globs are errors, so a typo
+# cannot quietly turn a check off.
+
+[policy]
+# Exit 1 at or above this severity. The --fail-on flag overrides it, overrides included.
+fail-on = "medium"
+# Policy violations (HU601 to HU608) are reported at this severity.
+violation-severity = "high"
+
+# Per-rule severities. "off" removes a rule everywhere.
+[policy.severity]
+HU205 = "off"        # noise for us
+HU111 = "critical"   # a template that changes with the user's words is never acceptable
+
+# Anything outside an allow list is a violation. Licenses are compared after SPDX
+# normalization, ignoring case.
+[policy.allow]
+licenses = ["Apache-2.0", "MIT"]
+architectures = ["llama", "qwen3", "qwen35", "gemma3"]
+quantized-by = ["Unsloth", "bartowski"]
+# hf:// repositories only: local files, plain URLs and Ollama or LM Studio files have no
+# known source, so this list never applies to them. Add `source = true` under
+# [policy.require] to flag those instead.
+sources = ["hf://Qwen/*", "hf://unsloth/*", "hf://bartowski/*"]
+file-types = ["Q4_K_M", "Q6_K", "Q8_0"]
+
+# A value on a deny list is a violation even when an allow list names it.
+[policy.deny]
+licenses = ["AGPL-3.0-only", "AGPL-3.0-or-later"]
+architectures = []
+quantized-by = []
+sources = []
+
+[policy.require]
+license = true        # general.license must be present
+base-model = true     # general.base_model.* must be present
+# Every chat template must equal one in the model it was made from. This runs the
+# provenance check, so the scan needs network access. A template that cannot be compared
+# (no upstream found, or the upstream is unreachable) counts as not matching.
+provenance = "match"
+max-size = "20G"      # K, M, G, T suffixes, powers of 1024
+
+# Later entries win. paths use .holupignore matching, relative to this file.
+[[policy.override]]
+paths = ["models/experimental/*"]
+fail-on = "high"
+severity = { HU111 = "high" }

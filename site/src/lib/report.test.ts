@@ -93,6 +93,15 @@ describe("checksFor", () => {
       passed: false,
     });
   });
+  it("shows the policy check only when the report has policy findings", () => {
+    const policy: Finding = { ...find("high"), rule_id: "HU601", category: "policy" };
+    expect(checksFor([], catalog).some((c) => c.category === "policy")).toBe(false);
+    const checks = checksFor([policy], catalog);
+    expect(checks.find((c) => c.category === "policy")).toMatchObject({
+      count: 1,
+      passed: false,
+    });
+  });
 });
 
 describe("parseReport", () => {

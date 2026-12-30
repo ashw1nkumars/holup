@@ -488,6 +488,7 @@ class ProvenanceReport:
     ours: list[OurTemplate] = field(default_factory=list)
     comparisons: list[UpstreamComparison] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    upstreams: list[Upstream] = field(default_factory=list)  # every upstream that was named
 
     def outcome(self, name: str) -> str:
         """For one GGUF template: identical, equivalent, different or only-gguf (or "")."""
@@ -554,6 +555,7 @@ def check_provenance(
     report = ProvenanceReport(path or gguf.path or "")
     report.ours = _our_templates(gguf)
     upstreams, report.notes = find_upstreams(gguf, options, explicit=explicit, repo=repo)
+    report.upstreams = upstreams
     if not report.ours:
         return report
     named = [t.name for t in report.ours if t.name]

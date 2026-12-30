@@ -65,6 +65,11 @@ replacement = '\1https://raw.githubusercontent.com/ashw1nkumars/holup/main/\2'
 pattern = '\]\((docs/identity)\)'
 replacement = '](https://github.com/ashw1nkumars/holup/tree/main/\1)'
 
+# The example policy.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((examples/[^)]+)\)'
+replacement = '](https://github.com/ashw1nkumars/holup/blob/main/\1)'
+
 # Linked files.
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = '\]\((docs/[^)]+)\)'
@@ -76,6 +81,7 @@ include = [
     "/tests",
     "/scripts",
     "/docs/rules.md",
+    "/examples",
     "/.pre-commit-hooks.yaml",
     "/action.yml",
     "/CHANGELOG.md",

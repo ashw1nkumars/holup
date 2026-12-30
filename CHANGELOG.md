@@ -14,6 +14,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Policy as code. `holup.toml` (or `[tool.holup]` in `pyproject.toml`, or `--policy FILE`) sets
+  `fail-on`, per-rule severities and what a model may be: allowed and denied licenses,
+  architectures, quantizers, sources and file types, required license, base model, source and
+  provenance, and a size cap, with per-path overrides. Violations are rules `HU601` to `HU608`.
+  The file is validated strictly (a typo is an error, exit `2`); `holup policy check` prints the
+  effective policy, `holup policy init` writes a starter, the action takes a `policy` input
+  (an empty `fail-on` input now defers to the policy), and `examples/holup.toml` is a realistic
+  file.
 - `holup bom TARGET... [--output FILE] [--hash]` writes a CycloneDX 1.6 ML-BOM with one
   `machine-learning-model` component per file: name, license (SPDX id when it is one), supplier,
   base models as pedigree, external references, `holup:` properties (parameter count,
