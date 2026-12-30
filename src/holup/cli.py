@@ -44,6 +44,7 @@ from holup.pipeline import (
     scan_error,
     scan_item,
     source_repo,
+    threshold_for,
 )
 from holup.pipeline import display as item_display
 from holup.policy import (
@@ -388,9 +389,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_remote_flags(diff)
 
-    bom = sub.add_parser("bom", help="write a CycloneDX ML-BOM for GGUF files")
+    bom = sub.add_parser("bom", help="write a CycloneDX or SPDX ML-BOM for GGUF files")
     bom.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory, URL or store")
     bom.add_argument("--output", help="write the BOM to this file instead of stdout")
+    bom.add_argument(
+        "--format",
+        choices=("cyclonedx", "spdx"),
+        default="cyclonedx",
+        help="CycloneDX 1.6 (default) or SPDX 3.0 with the AI profile",
+    )
     bom.add_argument(
         "--hash",
         action="store_true",
@@ -675,7 +682,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     settings = _scan_settings(args, policy, ignore, options, on_hash, baseline, known)
     outcome = run_scan(targets, settings, report_failure)
-    report = render(outcome.results, args.format)
+    report = render(
+        outcome.results,
+        args.format,
+        outcome.errors,
+        lambda r: threshold_for(r.path, args.fail_on, policy),
+    )
     if args.output:
         try:
             Path(args.output).write_text(report, encoding="utf-8")
@@ -978,7 +990,7 @@ def _bom_source(
 
 
 def _cmd_bom(args: argparse.Namespace) -> int:
-    from holup import bom
+    from holup import bom, spdx
 
     options = _remote_options(args)
     if options is None:
@@ -993,6 +1005,7 @@ def _cmd_bom(args: argparse.Namespace) -> int:
     listings: Listings = {}
     taken: set[str] = set()
     components: list[dict[str, object]] = []
+    described: list[tuple[ScanResult, bom.Source]] = []
     for item in expand(args.targets, options, True, fail):
         try:
             result = scan_item(item, Limits(), None, options, header_hash=True)
@@ -1005,11 +1018,15 @@ def _cmd_bom(args: argparse.Namespace) -> int:
             fail(scan_error(item, exc))
             continue
         components.append(bom.component(result, source, taken))
+        described.append((result, source))
     if not components:
         if not failed:
             report_failure("nothing to describe: no GGUF files found")
         return EXIT_USAGE
-    text = bom.render(bom.build_bom(components))
+    if args.format == "spdx":
+        text = spdx.render(spdx.build_spdx(described))
+    else:
+        text = bom.render(bom.build_bom(components))
     if args.output:
         try:
             Path(args.output).write_text(text, encoding="utf-8")

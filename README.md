@@ -61,7 +61,8 @@ holup rules                                   # the rule catalog; `holup rules H
 ```
 
 Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `medium`), `2` usage or I/O
-error. Formats: `text`, `json`, `sarif` (SARIF 2.1.0, with a `security-severity` per rule).
+error. Formats: `text`, `json`, `sarif` (SARIF 2.1.0, with a `security-severity` per rule), `gitlab`,
+`junit`, `markdown` and `jsonl` (see [Report formats](#report-formats)).
 
 Limits are configurable with `--max-string-bytes`, `--max-array-length` and `--max-array-depth`.
 
@@ -426,6 +427,7 @@ files, directories, URLs, `hf://` and store targets.
 holup bom model.gguf --output bom.json
 holup bom hf://ORG/REPO/model-Q4_K_M.gguf     # header only, nothing downloaded
 holup bom ollama:// --hash                    # hash every blob in full
+holup bom model.gguf --format spdx            # the same facts as SPDX 3.0 with the AI profile
 ```
 
 - From the header: name (`general.name`, else the file name), version, supplier
@@ -449,6 +451,17 @@ holup bom ollama:// --hash                    # hash every blob in full
 - Every string from a file goes into the JSON as escaped data. Exit `0`, or `2` on errors (files
   that could be read are still described). The tests validate every BOM against the CycloneDX 1.6
   JSON schema.
+
+`--format spdx` writes an SPDX 3.0.1 JSON-LD document with the AI profile instead: an
+`ai_AIPackage` per file (`software_primaryPurpose` `model`) with the supplier and author as
+`Organization` and `Person` elements, the SHA-256 in `verifiedUsing`, the download location of a
+remote file, the repository and URLs as `externalRef`, and `general.license` as a
+`simplelicensing_LicenseExpression` (an SPDX id, else a `LicenseRef-`) linked by
+`hasDeclaredLicense`. Base models are `ai_AIPackage` elements linked by `descendantOf`, datasets
+are `dataset_DatasetPackage` elements linked by `trainedOn`. SPDX has no field for the
+quantization, tensor statistics, scan results, tags or publisher, so those are the same
+`holup:` properties as in the CycloneDX output, in an `extension_CdxPropertiesExtension`. The
+tests validate every document against the SPDX 3.0.1 JSON schema.
 
 A BOM is an inventory, not an assessment. The finding counts come from a header-only scan.
 
@@ -666,6 +679,57 @@ expires = 2027-06-30           # optional ISO date, valid through that day
   one `HU609` finding per file naming the entry, and a note is printed on stderr.
 - `.holupignore` works exactly as before. `--no-policy` also skips suppressions.
 
+### Report formats
+
+`holup scan --format NAME` writes the same findings in the format a pipeline already reads.
+
+| Format | For | Notes |
+| --- | --- | --- |
+| `sarif` | GitHub code scanning | SARIF 2.1.0 |
+| `gitlab` | GitLab merge request widget and Security dashboard | GitLab SAST report, schema 15.2.5 |
+| `junit` | Jenkins, GitLab, CircleCI, Azure Pipelines test tabs | One `testsuite` per file |
+| `markdown` | Pull request comments and `$GITHUB_STEP_SUMMARY` | Verdict, a table of files and counts, then the findings |
+| `jsonl` | Log pipelines (Loki, Splunk, Elastic) | One JSON object per line |
+
+```
+holup scan models/ --format gitlab --output gl-sast-report.json
+holup scan models/ --format junit --output holup-junit.xml
+holup scan models/ --format markdown >> "$GITHUB_STEP_SUMMARY"
+holup scan models/ --format jsonl | your-log-shipper
+```
+
+- `gitlab`: GitLab SAST report 15.2.5, validated in the tests against the vendored schema. Each
+  vulnerability has an `id` (a UUIDv5 of the finding's baseline fingerprint) and a primary
+  identifier made from the same fingerprint, so GitLab tracks it across runs and moved byte
+  offsets do not make it new. `location.file` is the path as scanned, relative to the working
+  directory when it lies inside it. Severities map `info` to `Info`, `low` to `Low`, and so on.
+  Only new findings are listed (see below); the scan messages say how many were baselined or
+  suppressed. Add it to a job with `artifacts: reports: sast: gl-sast-report.json`.
+- `junit`: the Ant JUnit schema, validated in the tests against the vendored XSD. One
+  `testcase` per finding (`name` is the rule id and the location, `classname` is
+  `holup.CATEGORY`). A finding at or above the file's `--fail-on` limit (or the policy's) is a
+  `failure`; a lower one is a passing case with its text in `system-out`. A file with no
+  findings has one passing case. A target that could not be scanned is a suite with one
+  `error`. Times are `0`: holup does not time findings.
+- `markdown`: starts with `### holup scan` and a verdict line (`pass`, `fail` or `error`), then
+  a table of files and counts by severity, then each file's findings. Every string that came
+  from a model, a path or a policy is shown as an inline code span after control and invisible
+  characters are made visible, so Markdown, HTML, links, images, mentions and bare URLs in a
+  model file cannot render. At most 100 findings are listed. In GitHub Actions, set the action's
+  `step-summary: true` or write it yourself as above.
+- `jsonl`: one object per line with `type` `finding` (`state`, `file`, `rule_id`, `severity`,
+  `category`, `message`, `location`, `offset`, `fingerprint`, and `reason`, `owner`, `expires`
+  for a suppressed one), `fixed` (a baseline entry whose finding is gone) or `error` (a target
+  that could not be scanned). Newlines, U+2028 and control characters in a string are JSON
+  escapes, so one finding is always one line. A clean scan writes nothing.
+
+Baselines and `[[suppress]]` entries work in every format, and `--fail-on` and the exit codes
+are the same in every format. `gitlab` leaves baselined and suppressed findings out, because
+GitLab keeps its own state for a vulnerability. `junit` writes them as `skipped` cases
+(`baselined`, or `suppressed: REASON`), and `jsonl` as findings with `state` `baselined` or
+`suppressed`. `markdown` counts the baselined ones and lists the suppressed ones with their
+reason. `junit`, `markdown` and `jsonl` note findings that are fixed since the baseline.
+
 ### Ignore file
 
 `.holupignore` in the working directory is read automatically, or pass `--ignore-file`.
@@ -701,6 +765,7 @@ repos:
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
     policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present
     baseline: holup-baseline.json   # optional, fail only on findings not in the baseline
+    step-summary: true        # optional, also write a Markdown summary to the job summary
 ```
 
 Leave `fail-on` unset to use the policy's `fail-on`; a value there overrides the policy.
