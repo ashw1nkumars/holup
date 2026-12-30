@@ -6,6 +6,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `holup diff A B [--ignore-quantization] [--diff] [--format text|json]` compares two files
+  (local, `https://` or a single `hf://` file) from their headers: metadata, chat templates,
+  tokenizer, tensors and findings, with exit codes like diff(1). The reader now keeps the
+  `tokenizer.ggml.tokens` and `token_type` arrays in full (up to `Limits.keep_token_items`) and
+  digests every array's contents.
 - Template provenance. `holup provenance TARGET... [--upstream hf://ORG/REPO[@REV]] [--diff]`
   compares a GGUF's chat templates with the upstream model's (found from the file's base model
   metadata, the model card or `--upstream`) and reports added and removed text. New rules

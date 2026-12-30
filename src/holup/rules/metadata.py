@@ -161,7 +161,7 @@ def _strings(entry: MetaEntry) -> list[str]:
     value = entry.value
     if isinstance(value, str):
         return [value]
-    if isinstance(value, ArrayValue) and value.items:
+    if isinstance(value, ArrayValue) and value.items and not value.beyond_cap:
         return [item for item in value.items if isinstance(item, str)]
     return []
 

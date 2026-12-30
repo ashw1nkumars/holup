@@ -610,7 +610,7 @@ MAX_LITERALS_TEXT = 8
 MAX_LITERALS_JSON = 100
 
 
-def _literal_lines(heading: str, items: Iterable[str]) -> list[str]:
+def literal_lines(heading: str, items: Iterable[str]) -> list[str]:
     items = list(items)
     if not items:
         return []
@@ -621,7 +621,7 @@ def _literal_lines(heading: str, items: Iterable[str]) -> list[str]:
     return lines
 
 
-def _pair_text(pair: PairResult, show_diff: bool) -> list[str]:
+def pair_text(pair: PairResult, show_diff: bool) -> list[str]:
     name = label(pair.name)
     heading = {
         ONLY_GGUF: "only in the GGUF, the upstream has no template of this name",
@@ -632,13 +632,13 @@ def _pair_text(pair: PairResult, show_diff: bool) -> list[str]:
     if cmp is None or cmp.status != DIFFERENT:
         return lines
     if pair.status == ONLY_GGUF:
-        return lines + _literal_lines("added text", cmp.added)
+        return lines + literal_lines("added text", cmp.added)
     if not cmp.literals_checked:
         lines.append("    (a template did not parse, so added and removed text is not listed)")
     if cmp.literals_checked and not (cmp.added or cmp.removed or cmp.modified):
         lines.append("    no added or removed text, only template logic or layout changed")
-    lines += _literal_lines("added text", cmp.added)
-    lines += _literal_lines("removed text", cmp.removed)
+    lines += literal_lines("added text", cmp.added)
+    lines += literal_lines("removed text", cmp.removed)
     if cmp.modified:
         lines.append(f"    edited text ({len(cmp.modified)}):")
         for before, after in cmp.modified[:MAX_LITERALS_TEXT]:
@@ -666,7 +666,7 @@ def _upstream_text(comp: UpstreamComparison, show_diff: bool) -> list[str]:
         return lines
     lines[0] += f", template from {fetched.origin}"
     for pair in comp.pairs:
-        lines += _pair_text(pair, show_diff)
+        lines += pair_text(pair, show_diff)
     lines += [f"  note: {printable(n, 160)}" for n in fetched.notes]
     return lines
 
@@ -695,7 +695,7 @@ def render_text(reports: list[ProvenanceReport], show_diff: bool = False) -> str
     return "\n".join(out) + "\n"
 
 
-def _comparison_dict(cmp: TemplateComparison, show_diff: bool) -> dict[str, object]:
+def comparison_dict(cmp: TemplateComparison, show_diff: bool) -> dict[str, object]:
     document: dict[str, object] = {
         "added": [t[:1000] for t in cmp.added[:MAX_LITERALS_JSON]],
         "added_count": len(cmp.added),
@@ -731,7 +731,7 @@ def _upstream_dict(comp: UpstreamComparison, show_diff: bool) -> dict[str, objec
             {
                 "name": label(p.name),
                 "status": p.status,
-                **(_comparison_dict(p.comparison, show_diff) if p.comparison else {}),
+                **(comparison_dict(p.comparison, show_diff) if p.comparison else {}),
             }
             for p in comp.pairs
         ],

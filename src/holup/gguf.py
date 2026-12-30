@@ -5,6 +5,7 @@ read is bounds-checked and every count is capped, so a hostile file yields `Prob
 partial result instead of an exception or unbounded memory use.
 """
 
+import hashlib
 import mmap
 import struct
 from collections.abc import Buffer, Callable
@@ -16,6 +17,9 @@ MAGIC = b"GGUF"
 SUPPORTED_VERSIONS = (2, 3)
 DEFAULT_ALIGNMENT = 32
 ALIGNMENT_KEY = "general.alignment"
+TOKENS_KEY = "tokenizer.ggml.tokens"
+TOKEN_TYPE_KEY = "tokenizer.ggml.token_type"
+FULL_ARRAY_KEYS = frozenset({TOKENS_KEY, TOKEN_TYPE_KEY})  # kept whole, up to a cap
 MAX_SPEC_KEY_BYTES = 65535
 
 STRING = 8
@@ -50,6 +54,7 @@ class Limits:
     max_array_depth: int = 4
     max_dims: int = 16
     keep_array_items: int = 256
+    keep_token_items: int = 2_000_000  # cap for the arrays in FULL_ARRAY_KEYS
 
 
 @dataclass(frozen=True)
@@ -65,6 +70,8 @@ class ArrayValue:
     length: int
     items: list | None  # kept only for short arrays
     prefix: bytes = b""  # first bytes of an 8-bit array, kept to recognise embedded files
+    digest: str | None = None  # SHA-256 (hex) of the element bytes; None if not computable
+    beyond_cap: bool = False  # items kept past `keep_array_items` (token arrays)
 
 
 @dataclass(frozen=True)
@@ -176,6 +183,7 @@ class _Reader:
         self.limits = limits
         self.out = out
         self.pos = 0
+        self.skipped = 0  # oversized strings skipped, whose bytes may not be in hand
         # `buf` holds the first `avail` bytes of the file. A buffer source has them all, so the
         # hot path never calls into the source.
         if isinstance(source, BufferSource):
@@ -228,6 +236,7 @@ class _Reader:
         if length > self.limits.max_string_bytes:
             self.problem("oversized_string", f"{what} is {length} bytes", start)
             self.pos += length
+            self.skipped += 1
             return None
         end = self.pos + length
         if end > self.avail:
@@ -240,18 +249,24 @@ class _Reader:
             self.problem("invalid_utf8", f"{what} is not valid UTF-8", start)
             return raw.decode("utf-8", errors="replace")
 
-    def value(self, vtype: int, depth: int, what: str) -> object:
+    def value(self, vtype: int, depth: int, what: str, keep: int | None = None) -> object:
         if vtype == STRING:
             return self.string(what)
         if vtype == ARRAY:
-            return self.array(depth, what)
+            return self.array(depth, what, keep)
         scalar = _SCALARS.get(vtype)
         if scalar is None:
             raise self.stop("unknown_type", f"{what} has unknown value type {vtype}")
         value = self.unpack(scalar[0], scalar[1], what)
         return bool(value) if vtype == BOOL else value
 
-    def array(self, depth: int, what: str) -> ArrayValue:
+    def digest(self, start: int, skipped: int) -> str | None:
+        """SHA-256 of the bytes from `start` to the read position, without copying them."""
+        if self.skipped != skipped or self.pos > self.avail:
+            return None
+        return hashlib.sha256(memoryview(self.buf)[start : self.pos]).hexdigest()
+
+    def array(self, depth: int, what: str, keep: int | None = None) -> ArrayValue:
         if depth + 1 > self.limits.max_array_depth:
             raise self.stop("deep_array", f"{what} nests arrays more than the allowed depth")
         elem_type = self.u32(f"{what} element type")
@@ -260,7 +275,9 @@ class _Reader:
             raise self.stop("unknown_type", f"{what} has unknown element type {elem_type}")
         if length > self.limits.max_array_length:
             raise self.stop("absurd_count", f"{what} claims {length} elements")
-        keep = self.limits.keep_array_items
+        keep = self.limits.keep_array_items if keep is None else keep
+        beyond = length > self.limits.keep_array_items
+        start, skipped = self.pos, self.skipped
         items: list | None = []
         scalar = _SCALARS.get(elem_type)
         if scalar is not None:
@@ -276,7 +293,10 @@ class _Reader:
             if width == 1 and elem_type != BOOL:
                 prefix = bytes(memoryview(self.buf)[self.pos : self.pos + min(length, 16)])
             self.pos += length * width
-            return ArrayValue(elem_type, length, items, prefix)
+            digest = self.digest(start, skipped)
+            return ArrayValue(
+                elem_type, length, items, prefix, digest, beyond and items is not None
+            )
         for index in range(length):
             element = self.value(elem_type, depth + 1, f"{what}[{index}]")
             if items is not None:
@@ -284,7 +304,8 @@ class _Reader:
                     items.append(element)
                 else:
                     items = None
-        return ArrayValue(elem_type, length, items)
+        digest = self.digest(start, skipped)
+        return ArrayValue(elem_type, length, items, b"", digest, beyond and items is not None)
 
 
 def is_power_of_two(value: int) -> bool:
@@ -326,7 +347,8 @@ def _read_metadata(r: _Reader, out: GGUFFile) -> None:
             r.problem("oversized_key", "a metadata key is longer than 65535 bytes", start)
         vtype = r.u32("metadata value type")
         shown = key if key is not None else "<oversized key>"
-        value = r.value(vtype, 0, f"value of {shown!r}")
+        keep = r.limits.keep_token_items if key in FULL_ARRAY_KEYS else None
+        value = r.value(vtype, 0, f"value of {shown!r}", keep)
         out.metadata.append(MetaEntry(key or "", vtype, value, start))
 
 
