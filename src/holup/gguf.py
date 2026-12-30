@@ -90,12 +90,15 @@ class TensorInfo:
     ggml_type: int
     offset: int  # relative to the start of tensor data
     info_offset: int
+    dtype: str | None = None  # safetensors only
+    end: int | None = None  # safetensors only: end of the byte span, relative to tensor data
 
 
 @dataclass
 class GGUFFile:
     size: int
     path: str | None = None
+    format: str = "gguf"  # "gguf" or "safetensors"
     version: int | None = None
     big_endian: bool = False
     tensor_count: int = 0

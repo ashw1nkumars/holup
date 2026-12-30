@@ -126,6 +126,69 @@
     "rationale": "A metadata key is longer than 65535 bytes, a tensor name is longer than 64 bytes, or a string exceeds the configured size limit and was skipped."
   },
   {
+    "id": "HU021",
+    "severity": "high",
+    "category": "structure",
+    "title": "safetensors header length is implausible",
+    "rationale": "A safetensors file starts with an 8-byte header length. The file is shorter than eight bytes, the length is over the 100 MB limit the reference implementation enforces, or it reaches past the end of the file. A reader that trusts it allocates or reads memory it does not own."
+  },
+  {
+    "id": "HU022",
+    "severity": "high",
+    "category": "structure",
+    "title": "safetensors header is not valid JSON of the expected shape",
+    "rationale": "The header is not UTF-8, not JSON, not an object, `__metadata__` is not an object of strings, or a tensor entry lacks a dtype string, a shape list of non-negative integers or two data_offsets. Different parsers recover differently from a broken header, so the rest was not checked."
+  },
+  {
+    "id": "HU023",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Duplicate key in the safetensors header",
+    "rationale": "The same key appears twice in one JSON object, for a tensor name, a metadata key or a tensor field. JSON parsers keep the first or the last value, so a file can show one tensor to a reviewer and another to a loader. The reference implementation rejects it."
+  },
+  {
+    "id": "HU024",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Unknown safetensors dtype",
+    "rationale": "The dtype is not one the format defines, so the size of a tensor element is unknown and the byte span cannot be checked."
+  },
+  {
+    "id": "HU025",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Tensor shape and dtype do not match the byte span",
+    "rationale": "The shape times the dtype size is not the number of bytes between the tensor's two data_offsets, the size overflows 64 bits, or a sub-byte dtype does not fill whole bytes. The reference implementation rejects such a file."
+  },
+  {
+    "id": "HU026",
+    "severity": "high",
+    "category": "structure",
+    "title": "Tensor offsets are out of range",
+    "rationale": "A tensor's data_offsets end before they start or reach past the end of the file. A loader that trusts them reads or maps memory it does not own."
+  },
+  {
+    "id": "HU027",
+    "severity": "high",
+    "category": "structure",
+    "title": "safetensors tensors overlap",
+    "rationale": "Two tensors claim some of the same bytes. Real writers never do this, and it lets one tensor's contents be rewritten by editing another."
+  },
+  {
+    "id": "HU028",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Bytes between safetensors tensors belong to no tensor",
+    "rationale": "The tensor spans must be contiguous and start at zero. Bytes before the first tensor or between two tensors are read by no loader, which makes them a place to hide payloads. When the payload rules (HU701 to HU705) identify what the bytes are, their finding replaces this one for that region."
+  },
+  {
+    "id": "HU029",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Bytes follow the last safetensors tensor",
+    "rationale": "The reference implementation rejects a file whose last tensor ends before the end of the file. Extra bytes can be appended without breaking the file, which makes them a place to hide payloads. When the payload rules (HU701 to HU705) identify what the bytes are, their finding replaces this one."
+  },
+  {
     "id": "HU101",
     "severity": "high",
     "category": "chat-template",

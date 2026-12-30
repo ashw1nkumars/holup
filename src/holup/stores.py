@@ -24,6 +24,8 @@ from holup.ollama import (
     read_package,
     sha256_file,
 )
+from holup.remote import MODEL_SUFFIXES
+from holup.safetensors import looks_like
 from holup.textutil import printable
 
 OLLAMA, LMSTUDIO, HF_CACHE, LLAMACPP = "ollama", "lmstudio", "hf-cache", "llamacpp"
@@ -72,6 +74,17 @@ def has_gguf_magic(path: Path) -> bool:
             return handle.read(4) == MAGIC
     except OSError:
         return False
+
+
+def has_model_magic(path: Path) -> bool:
+    """A GGUF magic, or the length and opening brace of a safetensors header."""
+    try:
+        with open(path, "rb") as handle:
+            head = handle.read(16)
+        size = path.stat().st_size
+    except OSError:
+        return False
+    return head[:4] == MAGIC or looks_like(head, size, None)
 
 
 def _env(name: str) -> Path | None:
@@ -347,7 +360,7 @@ def _collect_hub(
             for folder, dirs, files in os.walk(commit.path, followlinks=False):
                 dirs.sort()
                 for name in sorted(files):
-                    by_name = name.lower().endswith(".gguf")
+                    by_name = name.lower().endswith(MODEL_SUFFIXES)
                     if not by_name and not by_magic:
                         continue
                     path = Path(folder) / name
@@ -365,7 +378,7 @@ def _collect_hub(
                     except (OSError, RuntimeError):
                         note(f"{printable(display, 200)}: broken link, skipped")
                         continue
-                    if not real.is_file() or not (by_name or has_gguf_magic(real)):
+                    if not real.is_file() or not (by_name or has_model_magic(real)):
                         continue
                     found += 1
                     digest = first if first and _SHA256_NAME.fullmatch(first) else None
