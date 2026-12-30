@@ -8,19 +8,28 @@ holup scan models/ --format sarif --output holup.sarif
 holup scan models/ --fail-on high             # exit 1 only for high or critical findings
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
 holup template model.gguf --show              # chat templates and their findings, text escaped
+holup scan hf://ORG/REPO                      # header bytes only, before you download it
+holup provenance model.gguf --diff            # compare the chat template with the upstream model's
+holup diff a.gguf b.gguf                      # what changed between two files
+holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
+holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
+holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup policy init --output holup.toml         # write a starter policy; \`holup policy check\` validates it
+holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup rules                                   # the rule catalog; \`holup rules HU111\` explains one`;
 
 const PRE_COMMIT = `repos:
   - repo: https://github.com/ashw1nkumars/holup
-    rev: main
+    rev: v0.2.0
     hooks:
       - id: holup`;
 
-const ACTION = `- uses: ashw1nkumars/holup@main
+const ACTION = `- uses: ashw1nkumars/holup@v0.2.0
   with:
     paths: models
     fail-on: medium
-    sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif`;
+    sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
+    policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present`;
 
 const blocks = [
   { id: "cli", title: "Command line", note: "Exit code 0 is clean, 1 is findings at or above --fail-on, 2 is a usage or I/O error.", code: CLI },
