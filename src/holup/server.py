@@ -339,12 +339,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(503, "busy", "too many scans are running; retry shortly", retry_after=5)
         try:
             if path == "/scan":
-                self._scan_target(fmt)
+                outcome, fmt = self._scan_target(fmt)
             else:
                 name = safe_name((query.get("name") or [None])[0])
-                self._scan_upload(name, fmt or "json")
+                fmt = fmt or "json"
+                outcome = self._scan_upload(name)
         finally:
-            self.service.slots.release()
+            self.service.slots.release()  # before replying, so a client can retry at once
+        self._answer(outcome, fmt)
 
     def _answer(self, outcome: Outcome, fmt: str) -> None:
         if outcome.errors or not outcome.results:
@@ -353,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
         verdict = self.service.verdict(outcome)
         self._send(200, body, FORMATS[fmt], {"X-Holup-Verdict": verdict})
 
-    def _scan_target(self, fmt: str | None) -> None:
+    def _scan_target(self, fmt: str | None) -> tuple[Outcome, str]:
         length = self._content_length(MAX_JSON_BODY)
         self._consumed = True
         try:
@@ -379,22 +381,21 @@ class Handler(BaseHTTPRequestHandler):
             if not config.allow_remote:
                 raise ApiError(403, "remote_disabled", "remote targets are not enabled")
             check_remote(target)
-            self._answer(self.service.scan(target, None), fmt)
-            return
+            return self.service.scan(target, None), fmt
         found = resolve_local(target, config.roots)
         if found is None:
             raise ApiError(404, "not_found", "no such file under the allowed roots")
         real, shown = found
-        self._answer(self.service.scan(str(real), shown), fmt)
+        return self.service.scan(str(real), shown), fmt
 
-    def _scan_upload(self, name: str, fmt: str) -> None:
+    def _scan_upload(self, name: str) -> Outcome:
         config = self.service.config
         length = self._content_length(config.max_upload)
         work = Path(tempfile.mkdtemp(prefix="holup-serve-", dir=config.temp_dir))
         try:
             stored = work / "upload.gguf"
             self._receive(stored, length)
-            self._answer(self.service.scan(str(stored), name), fmt)
+            return self.service.scan(str(stored), name)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
