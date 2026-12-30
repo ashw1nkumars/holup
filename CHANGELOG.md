@@ -14,6 +14,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `scripts/corpus.py` scans the most-downloaded GGUF repositories on Hugging Face with every rule
+  (header bytes only) and records the findings, and `docs/corpus.md` triages them. It measures
+  false positives on popular models, not detection.
 - `holup guard [options] -- COMMAND...` scans the models a command will load (`-m`, `-md`,
   `--mmproj`, `--lora`, `--control-vector`, `-mu`, `-hf ORG/REPO[:QUANT]` before anything is
   downloaded, `.gguf` arguments, `ollama run|pull|create` and `LLAMA_ARG_*`), then runs it or
