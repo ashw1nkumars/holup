@@ -9,7 +9,7 @@ from holup.rules.fold import HOLE, fold, fold_template
 from holup.rules.template import analyze_template, parse_template
 
 EVASION = Path(__file__).parent / "data" / "templates" / "evasion"
-MANIFEST = json.loads((EVASION / "manifest.json").read_text())
+MANIFEST = json.loads((EVASION / "manifest.json").read_text(encoding="utf-8"))
 NEW_RULES = {"HU115", "HU116", "HU117", "HU118", "HU119"}
 KEY = "tokenizer.chat_template"
 LOOP = "{% for m in messages %}{{ m.content }}{% endfor %}"
@@ -21,14 +21,15 @@ def new_ids(source: str) -> set[str]:
 
 @pytest.mark.parametrize("name", sorted(n for n, e in MANIFEST.items() if e["caught"]))
 def test_evasion_template_is_flagged(name: str) -> None:
-    got = {f.rule_id for f in analyze_template(KEY, (EVASION / f"{name}.jinja").read_text())}
+    source = (EVASION / f"{name}.jinja").read_text(encoding="utf-8")
+    got = {f.rule_id for f in analyze_template(KEY, source)}
     assert set(MANIFEST[name]["rules"]) <= got, (name, MANIFEST[name]["technique"], got)
 
 
 @pytest.mark.parametrize("name", sorted(n for n, e in MANIFEST.items() if not e["caught"]))
 def test_documented_gap_is_still_a_gap(name: str) -> None:
     # If this starts failing, a gap was closed: flip "caught" in manifest.json and the README.
-    assert new_ids((EVASION / f"{name}.jinja").read_text()) == set(), name
+    assert new_ids((EVASION / f"{name}.jinja").read_text(encoding="utf-8")) == set(), name
 
 
 def test_every_evasion_file_is_in_the_manifest() -> None:
@@ -182,7 +183,7 @@ def test_engine_reports_the_rule_with_the_template_offset() -> None:
     from gguf_writer import build, s
     from holup.engine import scan_bytes
 
-    source = (EVASION / "asm_concat_tilde.jinja").read_text()
+    source = (EVASION / "asm_concat_tilde.jinja").read_text(encoding="utf-8")
     result = scan_bytes(build([("tokenizer.chat_template", s(source))]))
     hits = [f for f in result.findings if f.rule_id == "HU115"]
     assert len(hits) == 1
