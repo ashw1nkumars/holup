@@ -261,12 +261,10 @@ def trace(
             root.license_name = _text(gguf.get("general.license.name"))
     upstreams, notes = find_upstreams(gguf, options, explicit=explicit, repo=repo, cards=cards)
     lineage = Lineage(shown, root, list(notes))
-    if root.status == OK or repo is None:
-        for upstream in upstreams:
-            t = upstream.target
-            text = f"{t.org}/{t.repo}"
-            node = walker.visit(upstream, _relation(card, text), (root.repo,), 1)
-            lineage.root.parents.append(node)
+    for upstream in upstreams:
+        t = upstream.target
+        node = walker.visit(upstream, _relation(card, f"{t.org}/{t.repo}"), (root.repo,), 1)
+        lineage.root.parents.append(node)
     _drop_covered(lineage)
     lineage.fetches = walker.used()
     if walker.halted:
