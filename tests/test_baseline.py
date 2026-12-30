@@ -34,6 +34,7 @@ def with_url(url: str = "https://example.invalid/x", name: str = "tiny") -> byte
 def work(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     return tmp_path
 
 

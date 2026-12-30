@@ -283,6 +283,7 @@ def _follow(path: Path, real_root: Path) -> tuple[Path, str | None]:
         if not current.is_symlink():
             break
         target = Path(os.path.normpath(current.parent.resolve() / os.readlink(current)))
+        target = target.parent.resolve() / target.name  # 8.3 names and links in the folders above
         if not target.is_relative_to(real_root):
             raise ValueError("outside")
         if first is None:
