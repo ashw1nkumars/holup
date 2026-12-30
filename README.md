@@ -45,8 +45,9 @@ holup scan models/ --format sarif --output holup.sarif
 holup scan models/ --fail-on high             # exit 1 only for high or critical findings
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
 holup template model.gguf --show              # chat templates and their findings, text escaped
+holup scan hf://ORG/REPO                      # header bytes only, before you download it
 holup provenance model.gguf --diff            # compare the chat template with the upstream model's
-holup diff a.gguf b.gguf                    # what changed between two files
+holup diff a.gguf b.gguf                      # what changed between two files
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
@@ -410,7 +411,7 @@ Unknown rule ids are an error, so a typo cannot quietly turn a check off.
 ```yaml
 repos:
   - repo: https://github.com/ashw1nkumars/holup
-    rev: v0.1.0
+    rev: v0.2.0
     hooks:
       - id: holup
 ```
@@ -418,7 +419,7 @@ repos:
 ### GitHub Actions
 
 ```yaml
-- uses: ashw1nkumars/holup@v0.1.0
+- uses: ashw1nkumars/holup@v0.2.0
   with:
     paths: models
     fail-on: medium

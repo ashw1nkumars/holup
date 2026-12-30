@@ -2,41 +2,37 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.2.0
 
-### Changed
-
-- `HU111` follows message content through the template: variables, set blocks, namespace
-  attributes, loops, macro arguments and return values, filters and string methods. A content
-  test now counts whether it uses `==`, `in`, `startswith`, `find`, a select test or an inline
-  conditional, and the finding says how the content reached it. Text passed to `raise_exception`
-  is not counted as emitted. Checked against the templates of 37 real models with no findings.
+The top ten features from `docs/roadmap.md`, and fixes for the false positives a scan of
+popular models found.
 
 ### Added
 
-- The site scans a model in the browser: drop a `.gguf` file or paste a Hugging Face link and the
-  real holup package runs in Pyodide in a Web Worker, reading only the header bytes it needs. Nothing
-  is uploaded.
-- `scripts/corpus.py` scans the most-downloaded GGUF repositories on Hugging Face with every rule
-  (header bytes only) and records the findings, and `docs/corpus.md` triages them. It measures
-  false positives on popular models, not detection.
-- `holup guard [options] -- COMMAND...` scans the models a command will load (`-m`, `-md`,
-  `--mmproj`, `--lora`, `--control-vector`, `-mu`, `-hf ORG/REPO[:QUANT]` before anything is
-  downloaded, `.gguf` arguments, `ollama run|pull|create` and `LLAMA_ARG_*`), then runs it or
-  refuses. Exit `3` when a model is blocked, `2` when nothing could be scanned; `--target`,
-  `--no-discover`, `--allow-no-model`, `--allow-unscanned` and `--dry-run`.
-- A Python API: `holup.check(*targets, policy=, fail_on=, online=, ignore_file=)` returns a typed
-  `Report` (`ok`, `findings`, `files`, `errors`, `worst`, `to_json()`, `to_sarif()`), and
-  `holup.require_clean` raises `holup.UnsafeModelError`. The package ships `py.typed`, and the
-  CLI and the API share one scan pipeline. See `docs/api.md`.
-- Policy as code. `holup.toml` (or `[tool.holup]` in `pyproject.toml`, or `--policy FILE`) sets
-  `fail-on`, per-rule severities and what a model may be: allowed and denied licenses,
-  architectures, quantizers, sources and file types, required license, base model, source and
-  provenance, and a size cap, with per-path overrides. Violations are rules `HU601` to `HU608`.
-  The file is validated strictly (a typo is an error, exit `2`); `holup policy check` prints the
-  effective policy, `holup policy init` writes a starter, the action takes a `policy` input
-  (an empty `fail-on` input now defers to the policy), and `examples/holup.toml` is a realistic
-  file.
+- Remote scanning. `scan`, `inspect` and `template` accept `https://` URLs and `hf://ORG/REPO`
+  targets (a repo, a file, an fnmatch glob, or `@REVISION`), fetching only the header, metadata
+  and tensor table with HTTP range requests. New flags `--max-remote-bytes` and `--timeout`.
+- The reader now reads through a byte source, with a prefix source that raises `NeedMoreData`
+  and `parse_source` / `parse_with_fetch` for callers that fetch the file in pieces.
+- Template provenance. `holup provenance TARGET... [--upstream hf://ORG/REPO[@REV]] [--diff]`
+  compares a GGUF's chat templates with the upstream model's (found from the file's base model
+  metadata, the model card or `--upstream`) and reports added and removed text. New rules
+  `HU113` and `HU114`, run by `scan --online` or `scan --upstream`; default scans stay offline.
+- `holup diff A B [--ignore-quantization] [--diff] [--format text|json]` compares two files
+  (local, `https://` or a single `hf://` file) from their headers: metadata, chat templates,
+  tokenizer, tensors and findings, with exit codes like diff(1). The reader now keeps the
+  `tokenizer.ggml.tokens` and `token_type` arrays in full (up to `Limits.keep_token_items`) and
+  digests every array's contents.
+- Consistency rules `HU301` to `HU306` (block indices, embedding width, vocabulary rows, head
+  counts, implausible numbers) and tokenizer rules `HU401` to `HU405` (special-token ids, stop
+  tokens that are plain words, hidden characters and duplicates in special tokens, role markers
+  that are ordinary tokens). They run in the default offline scan.
+- Local model stores. `ollama://`, `lmstudio://`, `hf-cache://` and `llamacpp://` targets (and
+  `scan --ollama --lmstudio --hf-cache --llamacpp --stores`) scan the models Ollama, LM Studio,
+  the Hugging Face cache and llama.cpp hold, named the way the store names them. `holup stores`
+  lists the stores without scanning, and `--by-magic` takes files without the `.gguf` extension.
+  Ollama packages get rules `HU501` to `HU504` for their template, system prompt and messages
+  layers, and `--verify-blobs` checks GGUF blobs against their digests.
 - `holup bom TARGET... [--output FILE] [--hash]` writes a CycloneDX 1.6 ML-BOM with one
   `machine-learning-model` component per file: name, license (SPDX id when it is one), supplier,
   base models as pedigree, external references, `holup:` properties (parameter count,
@@ -46,30 +42,37 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   SHA-256 of local files and compares it with the Hub's LFS hash or the one given, and checks
   `hf-cache://` snapshots and `ollama://` blobs without flags. Exit `0` match, `1` mismatch, `2`
   error or not verifiable.
-- Local model stores. `ollama://`, `lmstudio://`, `hf-cache://` and `llamacpp://` targets (and
-  `scan --ollama --lmstudio --hf-cache --llamacpp --stores`) scan the models Ollama, LM Studio,
-  the Hugging Face cache and llama.cpp hold, named the way the store names them. `holup stores`
-  lists the stores without scanning, and `--by-magic` takes files without the `.gguf` extension.
-  Ollama packages get rules `HU501` to `HU504` for their template, system prompt and messages
-  layers, and `--verify-blobs` checks GGUF blobs against their digests.
-- Consistency rules `HU301` to `HU306` (block indices, embedding width, vocabulary rows, head
-  counts, implausible numbers) and tokenizer rules `HU401` to `HU405` (special-token ids, stop
-  tokens that are plain words, hidden characters and duplicates in special tokens, role markers
-  that are ordinary tokens). They run in the default offline scan.
-- `holup diff A B [--ignore-quantization] [--diff] [--format text|json]` compares two files
-  (local, `https://` or a single `hf://` file) from their headers: metadata, chat templates,
-  tokenizer, tensors and findings, with exit codes like diff(1). The reader now keeps the
-  `tokenizer.ggml.tokens` and `token_type` arrays in full (up to `Limits.keep_token_items`) and
-  digests every array's contents.
-- Template provenance. `holup provenance TARGET... [--upstream hf://ORG/REPO[@REV]] [--diff]`
-  compares a GGUF's chat templates with the upstream model's (found from the file's base model
-  metadata, the model card or `--upstream`) and reports added and removed text. New rules
-  `HU113` and `HU114`, run by `scan --online` or `scan --upstream`; default scans stay offline.
-- Remote scanning. `scan`, `inspect` and `template` accept `https://` URLs and `hf://ORG/REPO`
-  targets (a repo, a file, an fnmatch glob, or `@REVISION`), fetching only the header, metadata
-  and tensor table with HTTP range requests. New flags `--max-remote-bytes` and `--timeout`.
-- The reader now reads through a byte source, with a prefix source that raises `NeedMoreData`
-  and `parse_source` / `parse_with_fetch` for callers that fetch the file in pieces.
+- Policy as code. `holup.toml` (or `[tool.holup]` in `pyproject.toml`, or `--policy FILE`) sets
+  `fail-on`, per-rule severities and what a model may be: allowed and denied licenses,
+  architectures, quantizers, sources and file types, required license, base model, source and
+  provenance, and a size cap, with per-path overrides. Violations are rules `HU601` to `HU608`.
+  The file is validated strictly (a typo is an error, exit `2`); `holup policy check` prints the
+  effective policy, `holup policy init` writes a starter, the action takes a `policy` input
+  (an empty `fail-on` input now defers to the policy), and `examples/holup.toml` is a realistic
+  file.
+- `holup guard [options] -- COMMAND...` scans the models a command will load (`-m`, `-md`,
+  `--mmproj`, `--lora`, `--control-vector`, `-mu`, `-hf ORG/REPO[:QUANT]` before anything is
+  downloaded, `.gguf` arguments, `ollama run|pull|create` and `LLAMA_ARG_*`), then runs it or
+  refuses. Exit `3` when a model is blocked, `2` when nothing could be scanned; `--target`,
+  `--no-discover`, `--allow-no-model`, `--allow-unscanned` and `--dry-run`.
+- A Python API: `holup.check(*targets, policy=, fail_on=, online=, ignore_file=)` returns a typed
+  `Report` (`ok`, `findings`, `files`, `errors`, `worst`, `to_json()`, `to_sarif()`), and
+  `holup.require_clean` raises `holup.UnsafeModelError`. The package ships `py.typed`, and the
+  CLI and the API share one scan pipeline. See `docs/api.md`.
+- The site scans a model in the browser: drop a `.gguf` file or paste a Hugging Face link and the
+  real holup package runs in Pyodide in a Web Worker, reading only the header bytes it needs. Nothing
+  is uploaded.
+- `scripts/corpus.py` scans the most-downloaded GGUF repositories on Hugging Face with every rule
+  (header bytes only) and records the findings, and `docs/corpus.md` triages them. It measures
+  false positives on popular models, not detection.
+
+### Changed
+
+- `HU111` follows message content through the template: variables, set blocks, namespace
+  attributes, loops, macro arguments and return values, filters and string methods. A content
+  test now counts whether it uses `==`, `in`, `startswith`, `find`, a select test or an inline
+  conditional, and the finding says how the content reached it. Text passed to `raise_exception`
+  is not counted as emitted. Checked against the templates of 37 real models with no findings.
 
 ### Fixed
 
