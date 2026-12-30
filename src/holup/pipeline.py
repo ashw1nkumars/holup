@@ -7,8 +7,10 @@ whether any file fails its threshold. Nothing here prints unless a caller hands 
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 
+from holup.baseline import Baseline, apply_baseline
 from holup.engine import ScanResult, scan_path, scan_remote
 from holup.findings import Finding, Severity
 from holup.gguf import ByteCapReached, GGUFFile, Limits
@@ -24,7 +26,7 @@ from holup.knownbad import (
     unclaimed_regions,
 )
 from holup.ollama import sha256_file
-from holup.policy import Policy, apply_policy, discover, load_policy
+from holup.policy import Policy, apply_policy, apply_suppressions, discover, load_policy
 from holup.provenance import ProvenanceReport, label
 from holup.remote import (
     HfTarget,
@@ -400,6 +402,8 @@ class ScanSettings:
     limits: Limits = field(default_factory=Limits)
     ignore: IgnoreRules | None = None
     policy: Policy | None = None
+    baseline: Baseline | None = None
+    today: date | None = None  # for expiring suppressions; None means today
     fail_on: str | None = None
     online: bool = False
     upstream: HfTarget | None = None
@@ -482,7 +486,10 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
                 apply_policy(
                     settings.policy, result, policy_source(item), report, reason, settings.ignore
                 )
+                apply_suppressions(settings.policy, result, settings.today)
             outcome.results.append(result)
     for message in sorted(known_notes):
         settings.note(message)
+    if settings.baseline is not None:
+        apply_baseline(settings.baseline, outcome.results)
     return outcome

@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Baselines. `holup baseline create TARGET... [--output FILE]` records the current findings in a
+  sorted, diff-friendly JSON file with a stable fingerprint per finding (rule, file identity and
+  the finding's location or message; never byte offsets or severities). `holup scan --baseline
+  FILE` reports only new findings, counts baselined ones, lists fixed ones and applies
+  `--fail-on` to new findings only. `holup baseline update [--prune]` and `scan --update-baseline`
+  rewrite the file. SARIF results carry `baselineState` (`new`, `unchanged`, `absent`). Also
+  available as `--baseline` on `holup guard`, `holup.check(..., baseline=...)` and the
+  `baseline` input of the GitHub Action.
+- Annotated suppressions. `[[suppress]]` entries in `holup.toml` (or `[[tool.holup.suppress]]`)
+  with `rule` (id or glob), `path`, a required `reason`, `owner` and an `expires` date. A missing
+  reason is a configuration error (exit 2). An expired entry stops suppressing and raises
+  `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
+  marked with `suppressions` in SARIF. `.holupignore` is unchanged.
 - Offline template fingerprints. A database of the chat templates of about 150 official,
   ungated repositories ships as package data (`holup/data/template_fingerprints.json`, built by
   `scripts/make_fingerprints.py`). Every scan identifies each template as exact, equivalent
@@ -24,6 +37,26 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - `holup provenance` is offline by default. Add `--online` (or `--upstream`) for the previous
   behavior of asking the upstream repository.
+
+### Fixed
+
+- `hf-cache://` and `holup verify hf-cache://` now work on caches written by huggingface_hub 2.x,
+  where snapshot files link to repository blobs that link on into the cache-wide shared blob
+  folder. Link chains must stay inside the cache root; a link that leaves it is still refused.
+  `holup verify hf-cache://` checks against the repository blob name (the Hub's LFS SHA-256).
+- `llamacpp://` reads the Hugging Face layout that recent llama.cpp writes into `LLAMA_CACHE` and
+  names those files `llamacpp://ORG/REPO@REV/FILE.gguf`; the flat layout of older builds still
+  works. `holup stores` and the README say that llama.cpp b8498 and later download into the
+  Hugging Face cache when `LLAMA_CACHE` is unset, which `hf-cache://` covers.
+- `lmstudio://` reads the models folder from `downloadsFolder` in `~/.lmstudio/settings.json`
+  (ignored when missing or malformed) and the bundled embedding model, named
+  `lmstudio://bundled/PUBLISHER/REPO/FILE.gguf`.
+- Remote scans now find the Hugging Face token the way `huggingface_hub` does: `HF_TOKEN`,
+  `HUGGING_FACE_HUB_TOKEN`, the file at `HF_TOKEN_PATH`, then `$HF_HOME/token`
+  (`~/.cache/huggingface/token`, written by `hf auth login`). `HF_HUB_DISABLE_IMPLICIT_TOKEN`
+  is honoured. The token still goes only to the endpoint's own origin.
+- HTTP 401 and 403 errors show the Hub's own reason (`X-Error-Code`, `X-Error-Message`), say
+  whether a token was sent and how holup looks for one, and mention fine-grained token access.
 
 ## 0.2.0
 

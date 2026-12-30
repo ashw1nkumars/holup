@@ -434,3 +434,121 @@ def test_cap_error_type(server) -> None:
         with pytest.raises(ByteCapReached):
             source.read(0, 5000)
         assert source.fetched <= 1000
+
+
+# Token resolution (huggingface_hub order) and error reasons.
+
+
+def _token(env: dict[str, str]) -> str | None:
+    return RemoteOptions.from_env(env=env).token
+
+
+def _write(path, text: str):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_token_env_beats_every_file(tmp_path) -> None:
+    _write(tmp_path / "hf" / "token", "file_home")
+    _write(tmp_path / "custom", "file_path")
+    env = {"HF_HOME": str(tmp_path / "hf"), "HF_TOKEN_PATH": str(tmp_path / "custom")}
+    assert _token({**env, "HF_TOKEN": "env_new", "HUGGING_FACE_HUB_TOKEN": "env_old"}) == "env_new"
+    assert _token({**env, "HUGGING_FACE_HUB_TOKEN": "env_old"}) == "env_old"
+
+
+def test_token_path_beats_hf_home_beats_default_home(tmp_path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    _write(home / ".cache" / "huggingface" / "token", "default")
+    assert _token({}) == "default"
+    _write(tmp_path / "hf" / "token", "from_hf_home")
+    assert _token({"HF_HOME": str(tmp_path / "hf")}) == "from_hf_home"
+    _write(tmp_path / "custom", "from_path")
+    env = {"HF_HOME": str(tmp_path / "hf"), "HF_TOKEN_PATH": str(tmp_path / "custom")}
+    assert _token(env) == "from_path"
+
+
+def test_token_default_location_honours_xdg_cache_home(tmp_path) -> None:
+    _write(tmp_path / "xdg" / "huggingface" / "token", "xdg")
+    assert _token({"XDG_CACHE_HOME": str(tmp_path / "xdg")}) == "xdg"
+
+
+def test_token_file_is_cleaned_and_empty_or_missing_files_are_ignored(tmp_path) -> None:
+    env = {"HF_TOKEN_PATH": str(tmp_path / "t")}
+    assert _token(env) is None
+    _write(tmp_path / "t", "  hf_abc\r\n\n")
+    assert _token(env) == "hf_abc"
+    _write(tmp_path / "t", " \n\r\n")
+    assert _token(env) is None
+    assert _token({**env, "HF_TOKEN": "  "}) is None
+    (tmp_path / "dir").mkdir()
+    assert _token({"HF_TOKEN_PATH": str(tmp_path / "dir")}) is None
+
+
+def test_disable_implicit_token_turns_off_env_and_file(tmp_path) -> None:
+    _write(tmp_path / "t", "file")
+    env = {"HF_TOKEN_PATH": str(tmp_path / "t"), "HF_TOKEN": "env"}
+    assert _token(env) == "env"
+    for value in ("1", "true", "YES", "on"):
+        assert _token({**env, "HF_HUB_DISABLE_IMPLICIT_TOKEN": value}) is None
+    assert _token({**env, "HF_HUB_DISABLE_IMPLICIT_TOKEN": "0"}) == "env"
+
+
+def test_file_token_is_sent_only_to_the_endpoint_origin(
+    server, capsys, monkeypatch, tmp_path
+) -> None:
+    _write(tmp_path / "t", "hf_FILETOKEN\n")
+    monkeypatch.setenv("HF_TOKEN_PATH", str(tmp_path / "t"))
+    server.files["m.gguf"] = valid_model()
+    code, out, err = run(capsys, "scan", server.url("/xhost/m.gguf"))
+    assert code == EXIT_OK
+    first, second = server.hits
+    assert first.authorization == "Bearer hf_FILETOKEN" and second.authorization is None
+    monkeypatch.setenv("HF_ENDPOINT", "https://huggingface.co")
+    server.hits.clear()
+    run(capsys, "scan", server.url("/files/m.gguf"))
+    assert all(h.authorization is None for h in server.hits)
+    assert "hf_FILETOKEN" not in out + err
+
+
+HUB_HEADERS = {
+    "X-Error-Code": "GatedRepo",
+    "X-Error-Message": "Access to model a/b is restricted and you are not in the authorized list.",
+}
+
+
+def test_error_shows_the_hub_reason_and_how_a_token_is_found(server, capsys) -> None:
+    server.error_headers = dict(HUB_HEADERS)
+    _, _, err = run(capsys, "scan", server.url("/error/403"))
+    assert "HTTP 403" in err and "GatedRepo: Access to model a/b is restricted" in err
+    assert "no token sent" in err and "HF_TOKEN_PATH" in err and "hf auth login" in err
+
+
+def test_error_with_a_token_mentions_fine_grained_access(server, capsys, monkeypatch) -> None:
+    monkeypatch.setenv("HF_TOKEN", "hf_SECRETTOKEN")
+    server.error_headers = dict(HUB_HEADERS)
+    _, _, err = run(capsys, "scan", server.url("/error/401"))
+    assert "GatedRepo" in err and "fine-grained token needs read access to gated repos" in err
+    assert "no token sent" not in err and "hf_SECRETTOKEN" not in err
+
+
+def test_error_says_when_implicit_tokens_are_disabled(server, capsys, monkeypatch) -> None:
+    monkeypatch.setenv("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+    _, _, err = run(capsys, "scan", server.url("/error/401"))
+    assert "HF_HUB_DISABLE_IMPLICIT_TOKEN" in err
+
+
+def test_hub_reason_is_one_short_printable_line(server, capsys) -> None:
+    server.error_headers = {
+        "X-Error-Code": "Gated\x1b[31mRepo",
+        "X-Error-Message": "line one\x07 \t two " + "x" * 2000,
+    }
+    _, _, err = run(capsys, "scan", server.url("/error/403"))
+    assert "\x1b" not in err and "\x07" not in err and len(err.splitlines()) < 4
+    assert "Gated [31mRepo" in err and "..." in err and len(err) < 700
+
+
+def test_error_without_hub_headers_still_explains(server, capsys) -> None:
+    _, _, err = run(capsys, "scan", server.url("/error/403"))
+    assert "HTTP 403" in err and "no token sent" in err

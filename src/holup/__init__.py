@@ -20,10 +20,13 @@ if TYPE_CHECKING:
         check,
         require_clean,
     )
+    from holup.baseline import Baseline, BaselineError, load_baseline
     from holup.findings import Severity
     from holup.policy import Policy, PolicyError, load_policy
 
 __all__ = [
+    "Baseline",
+    "BaselineError",
     "FileResult",
     "Policy",
     "PolicyError",
@@ -33,6 +36,7 @@ __all__ = [
     "UnsafeModelError",
     "__version__",
     "check",
+    "load_baseline",
     "load_policy",
     "require_clean",
 ]
@@ -44,6 +48,9 @@ _HOME = {
     "UnsafeModelError": "holup.api",
     "check": "holup.api",
     "require_clean": "holup.api",
+    "Baseline": "holup.baseline",
+    "BaselineError": "holup.baseline",
+    "load_baseline": "holup.baseline",
     "Severity": "holup.findings",
     "Policy": "holup.policy",
     "PolicyError": "holup.policy",

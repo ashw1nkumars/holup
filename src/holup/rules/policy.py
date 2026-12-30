@@ -1,8 +1,8 @@
 """Rules for the policy file.
 
 They fire only when a policy (`holup.toml` or `[tool.holup]`) says what is allowed, so they are
-not part of `CHECKS`; `holup.policy` produces them. Their severity is the policy's
-`violation-severity`, high unless it says otherwise.
+not part of `CHECKS`; `holup.policy` produces them. The severity of `HU601` to `HU608` is the
+policy's `violation-severity`, high unless it says otherwise; `HU609` is medium.
 """
 
 from holup.findings import Rule, Severity
@@ -81,4 +81,24 @@ BASE_MODEL = Rule(
     "from, and the file has none.",
 )
 
-RULES = (LICENSE, ARCHITECTURE, QUANTIZER, SOURCE, FILE_TYPE, MAX_SIZE, PROVENANCE, BASE_MODEL)
+SUPPRESSION_EXPIRED = Rule(
+    "HU609",
+    "A suppression has expired",
+    Severity.MEDIUM,
+    CAT,
+    "A `[[suppress]]` entry in the policy file has passed its `expires` date. It no longer "
+    "hides anything, so the findings it covered are reported again, and this finding says which "
+    "entry lapsed. Fix the findings, or renew the entry with a new date and a fresh reason.",
+)
+
+RULES = (
+    LICENSE,
+    ARCHITECTURE,
+    QUANTIZER,
+    SOURCE,
+    FILE_TYPE,
+    MAX_SIZE,
+    PROVENANCE,
+    BASE_MODEL,
+    SUPPRESSION_EXPIRED,
+)

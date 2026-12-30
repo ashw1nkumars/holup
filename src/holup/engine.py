@@ -2,6 +2,7 @@ import hashlib
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from holup.findings import Finding, Severity
 from holup.fingerprints import Identity
@@ -9,6 +10,10 @@ from holup.gguf import ByteCapReached, GGUFFile, Limits, parse_bytes, parse_path
 from holup.ignore import IgnoreRules
 from holup.remote import HttpSource, RemoteFile, RemoteOptions
 from holup.rules import CHECKS
+
+if TYPE_CHECKING:
+    from holup.baseline import BaselineEntry
+    from holup.suppress import SuppressedFinding
 
 MAX_PER_RULE = 20
 
@@ -23,6 +28,10 @@ class ScanResult:
     header_sha256: str | None = None  # bytes before the tensor data, when asked for and known
     file_sha256: str | None = None  # SHA-256 of the whole file, when it was hashed or published
     identities: list[Identity] = field(default_factory=list)  # chat templates vs the database
+    suppressions: "list[SuppressedFinding]" = field(default_factory=list)  # hidden by [[suppress]]
+    baseline_applied: bool = False
+    baselined: list[Finding] = field(default_factory=list)  # known findings; `findings` is new
+    fixed: "list[BaselineEntry]" = field(default_factory=list)  # in the baseline, gone now
 
     @property
     def worst(self) -> Severity | None:

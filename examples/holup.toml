@@ -49,3 +49,12 @@ max-size = "20G"      # K, M, G, T suffixes, powers of 1024
 paths = ["models/experimental/*"]
 fail-on = "high"
 severity = { HU111 = "high" }
+
+# Accept one known finding, with a reason. After `expires` it stops suppressing and the scan
+# reports HU609. This table is top level, outside [policy].
+# [[suppress]]
+# rule = "HU205"
+# path = "models/legacy/*"
+# reason = "vendor template, reviewed in SEC-123"
+# owner = "ml-platform"
+# expires = 2027-06-30

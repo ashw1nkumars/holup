@@ -16,7 +16,8 @@
             "gguf_version": 3,
             "chat_templates": [],
             "findings": [],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -57,7 +58,8 @@
                 "offset": 215
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -130,7 +132,8 @@
                 "offset": 215
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -171,7 +174,8 @@
                 "offset": 8
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
@@ -220,7 +224,8 @@
                 "offset": null
               }
             ],
-            "suppressed": 0
+            "suppressed": 0,
+            "suppressions": []
           }
         ],
         "summary": {
