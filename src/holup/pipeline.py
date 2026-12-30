@@ -11,6 +11,8 @@ from datetime import date
 from pathlib import Path
 
 from holup.baseline import Baseline, apply_baseline
+from holup.cardcheck import CardCheck
+from holup.cards import CardCache
 from holup.engine import ScanResult, scan_path, scan_remote
 from holup.findings import Finding, Severity
 from holup.gguf import ByteCapReached, GGUFFile, Limits
@@ -189,6 +191,45 @@ def add_provenance(
         findings = kept
     result.findings.extend(findings)
     return report, None
+
+
+def wants_card_check(item: Item, asked: bool) -> bool:
+    """The cross-check runs when network access was asked for, or for an hf:// file."""
+    return asked or (isinstance(item, RemoteFile) and item.repo is not None)
+
+
+def add_card_check(
+    result: ScanResult,
+    item: Item,
+    upstream: HfTarget | None,
+    options: RemoteOptions,
+    ignore: IgnoreRules | None,
+    cards: CardCache,
+    warn: Say = report_failure,
+    asked: bool = True,
+) -> CardCheck | None:
+    """Add HU209 to HU215 to a scan result. A card that cannot be read is listed in the report
+    (`holup inspect --online`, the JSON), not a finding and not a warning."""
+    from holup.cardcheck import card_findings, check_cards
+
+    repo = item.repo if isinstance(item, RemoteFile) else None
+    shown = printable(result.path, 200)
+    try:
+        check = check_cards(
+            result.gguf, options, cards, path=result.path, explicit=upstream, repo=repo
+        )
+    except OSError as exc:
+        if asked:
+            warn(f"{shown}: card check failed: {printable(str(exc), 200)}")
+        return None
+    findings = card_findings(check)
+    if ignore is not None:
+        kept = [f for f in findings if not ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+    result.card_check = check
+    return check
 
 
 def source_repo(item: "Item") -> str | None:
@@ -479,6 +520,7 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
     hub: dict[tuple[str, str, str], object] = {}
     known_notes: set[str] = set()
     signature_cache: dict[object, object] = {}
+    cards = CardCache()
 
     def failing(target: str) -> Say:
         def fail(message: str) -> None:
@@ -511,6 +553,18 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
                 )
             elif settings.fingerprints:
                 add_offline_provenance(result, settings.ignore, source_repo(item))
+            asked = settings.runs_provenance
+            if wants_card_check(item, asked):
+                add_card_check(
+                    result,
+                    item,
+                    settings.upstream,
+                    options,
+                    settings.ignore,
+                    cards,
+                    settings.warn,
+                    asked,
+                )
             if settings.known_bad is not None and not settings.known_bad.empty:
                 add_known_bad(result, item, settings.known_bad, settings, hub, known_notes)
             if isinstance(item, Path):

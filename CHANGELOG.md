@@ -34,15 +34,26 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   base models, datasets, license, hashes, supplier) next to the CycloneDX output, validated in
   the tests against the vendored SPDX 3.0.1 JSON schema (`tests/data/spdx3`).
 - The GitHub Action takes `step-summary: true` to write the Markdown summary to the job summary.
+- Model card and license cross-check. For `hf://` targets, and for local files with `--online` or
+  `--upstream`, holup reads the model card of the repository and of the base model from the Hub
+  API (once per repository per run) and compares the license, base model and name with the GGUF
+  metadata. Licenses are normalized first: SPDX ids, Hugging Face ids such as `llama3.1` and
+  `gemma`, and `other` with its `license_name`. New rules in the `metadata` category: `HU209` to
+  `HU215`, with `HU212` (a permissive license claimed for a base model under a custom,
+  non-commercial or copyleft license) at medium. Default scans of local files stay offline.
+- `holup inspect --online` shows the cross-check, the JSON report has a `card_check` object per
+  file, and `holup bom --online` (or an `hf://` target) puts the base model's license on its
+  `pedigree.ancestors` entry.
+- `scripts/corpus.py` runs the cross-check on every scanned repository.
 - Signature verification for OpenSSF model signing (the `model-signing` format). New command
   `holup verify-signature PATH [--signature FILE]` verifies a signature for one GGUF file or a
   model directory against a public key (`--public-key`), trusted certificates
   (`--certificate-chain`, or `--ca-roots` for the public CA roots in `certifi`) or a Sigstore
   identity (`--identity` with `--issuer`, `--trust-config`, `--staging`), and prints who signed it
   and every covered file with its digest. SHA-256, BLAKE2 and BLAKE3, whole-file and sharded
-  signatures are supported. Exit codes: `0` verified, `1` does
-  not verify or does not match, `2` usage error, unreadable signature or missing extra. A separate
-  command from `holup verify`, which compares a hash.
+  signatures are supported. Exit codes: `0` verified, `1` does not verify or does not match,
+  `2` usage error, unreadable signature or missing extra. A separate command from `holup verify`,
+  which compares a hash.
 - The check needs the new optional extra: `pip install 'holup[signing]'` (the `model-signing`
   package from the Sigstore authors, plus `certifi` and `pyopenssl`, which it imports without
   declaring in 1.1.1). It is imported only when a signature is checked, so `jinja2` stays holup's
@@ -54,8 +65,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   a signed directory changed (high), `HU815` present but not checked (low), `HU816` required
   signature missing (high), `HU817` unreadable signature (medium).
 - Policy table `[policy.signature]` with `public-key`, `certificate-chain`, `ca-roots`, or
-  `identity` with `issuer` (exactly one method), `trust-config`, `staging` and `require`. A policy that asks for
-  verification when the extra is missing is an error, not a pass.
+  `identity` with `issuer` (exactly one method), `trust-config`, `staging` and `require`. A
+  policy that asks for verification when the extra is missing is an error, not a pass.
 
 ### Changed
 

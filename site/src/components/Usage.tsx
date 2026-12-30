@@ -7,6 +7,7 @@ holup scan models/ other.gguf                 # files and directories, text outp
 holup scan models/ --format sarif --output holup.sarif
 holup scan models/ --fail-on high             # exit 1 only for high or critical findings
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
+holup inspect model.gguf --online             # cross-check the license and base model with the model cards
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)

@@ -47,6 +47,7 @@ holup scan models/ other.gguf                 # files and directories, text outp
 holup scan models/ --format sarif --output holup.sarif
 holup scan models/ --fail-on high             # exit 1 only for high or critical findings
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
+holup inspect model.gguf --online             # cross-check the license and base model with the model cards
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
@@ -309,6 +310,40 @@ is named in the message: an upstream that updated its template since is a differ
 
 A match means the template is the upstream's, not that the upstream is safe. A difference is a
 prompt for review, not proof of tampering: re-quantizers do fix template bugs.
+
+### Model card and license cross-check
+
+Compliance documents built from a wrong license or base model are wrong. holup compares what a
+file's metadata claims (`general.license`, `general.base_model.N.repo_url`, `general.name`) with
+the model card of the repository it is published in and with the card of its base model, both
+read from the Hub API.
+
+```
+holup scan hf://ORG/REPO                      # runs by itself for hf:// targets
+holup inspect model.gguf --online             # shows the cards next to the file's claims
+holup scan model.gguf --online                # a local file, base model from its metadata
+holup scan model.gguf --upstream hf://ORG/REPO   # name the base model yourself
+holup bom model.gguf --online                 # base model licenses in the BOM
+```
+
+- Rules `HU209` to `HU215` (category `metadata`): the GGUF license differs from its repository's
+  card (`HU209`), the card differs from the base model's (`HU210`), the GGUF differs from the base
+  model when there is no card license to compare (`HU211`), a permissive license is claimed for a
+  base model under a custom, non-commercial or copyleft license (`HU212`, medium), the base model
+  in the metadata is not the card's (`HU213`), the name shares no word with the repository
+  (`HU214`) and the GGUF states no license while its card or base does (`HU215`).
+- Licenses are compared after normalization: SPDX ids in any case, Hugging Face ids such as
+  `llama3.1` and `gemma`, and `other` together with its `license_name`. A custom license that is
+  not recognized is compatible with any other custom license, so `other` against `llama3.1` is
+  not a mismatch, while `other` against `apache-2.0` is.
+- Default scans of local files stay offline. The cross-check runs for `hf://` targets, and for
+  `--online` or `--upstream`. Each repository's card is fetched once per run. A card that cannot
+  be read produces no finding; `inspect --online` and the JSON report (`card_check`) say so.
+- `holup bom` with `--online` (or an `hf://` target) adds the base model's license to its
+  `pedigree.ancestors` entry when its card names one.
+
+A cross-check reads cards that anyone can edit, so a match is not proof of the real license. It
+finds files whose own claims disagree with what their publisher wrote next to them.
 
 ### Known-bad list
 
