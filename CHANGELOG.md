@@ -6,6 +6,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- safetensors header checks. `holup scan` and `holup inspect` read `.safetensors` files (by
+  extension or by header shape) next to GGUF: locally, in directories (`--by-magic` too), for
+  `hf://` repositories and globs including sharded models, and in the Hugging Face cache. Remote
+  scans read only the header with range requests, about 1 MiB per file. New structure rules
+  `HU021` (header length), `HU022` (invalid JSON or shape), `HU023` (duplicate key), `HU024`
+  (unknown dtype), `HU025` (shape and dtype against the byte span), `HU026` (offsets out of
+  range), `HU027` (overlap), `HU028` (gaps) and `HU029` (bytes after the last tensor). The
+  metadata rules cover `__metadata__` and the payload rules (`HU701` to `HU706`) cover unclaimed
+  bytes. `hf://ORG/REPO` now scans `.safetensors` files as well as `.gguf` files.
 - `holup serve` exposes scanning over HTTP for registries and upload pipelines, using only the
   standard library. `POST /scan/upload` takes a file body (streamed to a temporary file, size
   limited, deleted afterwards), `POST /scan` takes a path under a `--root` (resolved, with `..` and

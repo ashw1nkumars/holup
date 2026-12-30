@@ -686,6 +686,12 @@ def _finding_line(f: Finding) -> str:
     return f"  {f.rule_id} {f.severity.label:<8} {f.message}{where}"
 
 
+def _unreadable(result: ScanResult) -> str:
+    if result.gguf.format != "gguf":
+        return f"a {result.gguf.format} file, which this command does not read"
+    return result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+
+
 def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
     g = result.gguf
     print(f"file:     {result.path}")
@@ -695,14 +701,18 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
             extra = " (the provenance requirement needs `scan`, not checked here)"
         print(f"policy:   {printable(policy.origin, 200)}{extra}")
     print(f"size:     {g.size} bytes")
+    if g.format != "gguf":
+        print(f"format:   {g.format}")
     if result.fetched is not None:
         print(f"fetched:  {human_size(result.fetched)} of {human_size(g.size)}")
     if g.version is not None:
         print(f"version:  {g.version}")
     print(f"metadata: {len(g.metadata)} keys (header says {g.kv_count})")
     print(f"tensors:  {len(g.tensors)} (header says {g.tensor_count})")
-    if g.complete:
+    if g.complete and g.format == "gguf":
         print(f"align:    {g.alignment}, tensor data starts at {g.data_start}")
+    elif g.complete:
+        print(f"header:   {g.data_start - 8} bytes of JSON, tensor data starts at {g.data_start}")
     for key in ("general.architecture", "general.name", "general.file_type"):
         value = g.get(key)
         if value is not None:
@@ -710,7 +720,10 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
     for line in describe(g):
         print(line)
     types = Counter(
-        GGML_TYPES[t.ggml_type].name if t.ggml_type in GGML_TYPES else "?" for t in g.tensors
+        (t.dtype or "?")
+        if g.format != "gguf"
+        else (GGML_TYPES[t.ggml_type].name if t.ggml_type in GGML_TYPES else "?")
+        for t in g.tensors
     )
     if types:
         print("tensor types: " + ", ".join(f"{n} x {name}" for name, n in types.most_common()))
@@ -1077,7 +1090,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
             report_failure(scan_error(item, exc))
             return EXIT_USAGE
         if result.gguf.version is None:
-            first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+            first = _unreadable(result)
             report_failure(f"{printable(result.path, 200)}: not a GGUF file ({first})")
             return EXIT_USAGE
         results.append(result)
@@ -1187,7 +1200,7 @@ def _cmd_bom(args: argparse.Namespace) -> int:
         try:
             result = scan_item(item, Limits(), None, options, header_hash=True)
             if result.gguf.version is None:
-                first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+                first = _unreadable(result)
                 fail(f"{printable(result.path, 200)}: not a GGUF file ({first})")
                 continue
             source = _bom_source(item, result, args, options, listings)

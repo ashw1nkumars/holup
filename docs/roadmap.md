@@ -109,7 +109,7 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 21 | Hub watch | Reach | Medium | Medium | M | Later |
 | 22 | Deep weight checks | Detection | Medium | High | L | Later |
 | 23 | Lineage report | Supply chain | Medium | Medium | M | Later |
-| 24 | Safetensors headers | Detection | Low | Low | L | Later |
+| 24 | Safetensors headers | Detection | Low | Low | L | Done |
 | 25 | Server mode | Workflow | Low | Low | M | Later |
 
 Alongside the top ten, two pieces of quality work: a scan of the most-downloaded GGUF models on
@@ -209,7 +209,8 @@ Linux and Windows (#29).
 23. **Lineage report.** Walk the base-model chain from a quant back through fine-tunes to the
     original release, with licenses at each step.
 24. **Safetensors headers.** Apply the same structural discipline to safetensors. Other scanners
-    already cover safetensors, so this would widen holup more than it would add.
+    already cover safetensors, so this would widen holup more than it would add. Built: header
+    reads over range requests, HU021 to HU029, and the metadata and payload rules reused.
 25. **Server mode.** `holup serve` exposes scanning over HTTP for registries and upload pipelines,
     packaged as a container image. Built: `holup serve` and a `Dockerfile` (no image is published).
 
