@@ -17,6 +17,7 @@ from holup.rules import (
     structure,
     template,
     tokenizer,
+    weights,
 )
 
 Check = Callable[[GGUFFile], list[Finding]]
@@ -35,6 +36,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + signature.RULES
     + store.RULES
     + runtime.RULES
+    + weights.RULES
     + policy.RULES
 )
 CHECKS: tuple[Check, ...] = (
