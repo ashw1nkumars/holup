@@ -2,62 +2,14 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.4.0
+
+The last ten roadmap features: runtime advisories, signature verification, more report formats,
+adapter and projector checks, the model card and license cross-check, hub watch, deep weight checks,
+lineage, safetensors headers and server mode.
 
 ### Added
 
-- `holup lineage TARGET...` walks the base-model chain of a GGUF through fine-tunes and merges to
-  the original release (model cards over the network, for `hf://` targets and local files with
-  `--online` or `--upstream`), as a text tree or JSON with the relation, normalized license,
-  revision and gated or unavailable state at every node. Bounded by `--max-depth` (6) and
-  `--max-requests` (32), one request per repository per run, with a pause between requests.
-- New rules `HU216` (license becomes more permissive up the chain), `HU217` (loop in the chain),
-  `HU218` (ancestor card gated, missing or unreadable) and `HU219` (merge of parents with
-  incompatible licenses), category `metadata`. They run in `scan` and `inspect` wherever the
-  card cross-check runs.
-- `holup bom` carries the full ancestry: nested CycloneDX `pedigree.ancestors` and SPDX
-  `descendantOf` relationships, with licenses, when the chain was resolved.
-- License classes: PolyForm, BUSL, SSPL and Elastic licenses count as restricted and OpenMDW as
-  permissive.
-- `holup watch` follows Hugging Face GGUF repositories (`--repo`, `--repos-file`, `--org` with a
-  `--max-repos` guard) against a JSON `--state` file. One Hub API call per repository detects an
-  unchanged repository; for one that moved, only new or changed files are scanned (header bytes
-  only) and the report lists files added and removed, chat templates changed (with the
-  fingerprint view and the template comparison of `holup diff`), and findings new and gone. The
-  first run records a baseline. Formats `text`, `json`, `sarif` and `markdown`; exit `0`, `1`
-  for new findings at or above `--fail-on`, `2` for errors. `--webhook URL` POSTs the JSON report
-  (https only, no redirects, 10 second timeout, never a token). HTTP 429 is retried with backoff.
-  `examples/holup-watch.yml` is a scheduled workflow that commits the state file and opens or
-  updates an issue.
-- safetensors header checks. `holup scan` and `holup inspect` read `.safetensors` files (by
-  extension or by header shape) next to GGUF: locally, in directories (`--by-magic` too), for
-  `hf://` repositories and globs including sharded models, and in the Hugging Face cache. Remote
-  scans read only the header with range requests, about 1 MiB per file. New structure rules
-  `HU021` (header length), `HU022` (invalid JSON or shape), `HU023` (duplicate key), `HU024`
-  (unknown dtype), `HU025` (shape and dtype against the byte span), `HU026` (offsets out of
-  range), `HU027` (overlap), `HU028` (gaps) and `HU029` (bytes after the last tensor). The
-  metadata rules cover `__metadata__` and the payload rules (`HU701` to `HU706`) cover unclaimed
-  bytes. `hf://ORG/REPO` now scans `.safetensors` files as well as `.gguf` files.
-- `holup serve` exposes scanning over HTTP for registries and upload pipelines, using only the
-  standard library. `POST /scan/upload` takes a file body (streamed to a temporary file, size
-  limited, deleted afterwards), `POST /scan` takes a path under a `--root` (resolved, with `..` and
-  symlink escapes refused) or, with `--allow-remote`, an `hf://` or public `https://` target.
-  Responses are the documents `scan --format json` and `--format sarif` write; `GET /healthz` and
-  `GET /rules` are there too. It binds to 127.0.0.1, takes a bearer token from `--token-file` or
-  `HOLUP_SERVE_TOKEN` (constant-time comparison), caps concurrent scans (503) and read times, and
-  answers errors with fixed JSON messages. The README has the threat model.
-- A `Dockerfile` for the service: pinned `python:3.12-slim` digest, non-root user, read-only
-  filesystem friendly, `HEALTHCHECK`. No image is published.
-- Deep weight checks, opt in: `holup scan --weights`, `holup.check(..., weights=True)` or
-  `weights = true` in the policy read the tensor data of local files (remote targets are skipped
-  with a note and `HU335`). New category `weights`, rules `HU331` (NaN or infinite values in
-  F32, F16, BF16 or F64 tensors), `HU332` (NaN or infinite quantization scales), `HU333` (an
-  all-zero float tensor), `HU334` (all scales of a quantized tensor zero), `HU335` (data not
-  read), `HU336` (a summary of what was read) and `HU337` (types not checked). Floats are tested
-  on their raw bytes and quantized tensors through their half-precision scale fields only, with
-  bounded memory and progress output. `--weights-sample PERCENT` (policy `weights-sample`) reads
-  a fraction of each large tensor. The default scan still never reads tensor data. Layouts are
-  from llama.cpp commit `2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5`.
 - `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
   `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
   `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF
@@ -73,30 +25,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   source at one recorded commit (`scripts/make_llamacpp_compat.py`).
 - `src/holup/data/runtime_advisories.json`: 14 advisories (7 llama.cpp, 7 Ollama), each checked
   against NVD or the project's own advisory, with the date of the last check.
-- More scan report formats: `holup scan --format gitlab` (GitLab SAST report 15.2.5, with a stable
-  `id` and primary identifier per finding), `junit` (JUnit XML, one `testsuite` per file and one
-  `testcase` per finding, a `failure` at or above `--fail-on`), `markdown` (a verdict, a table of
-  files and counts, then the findings, with every string from a model shown as a code span) and
-  `jsonl` (one JSON object per finding and per file error). The tests validate the GitLab and
-  JUnit reports against vendored schemas (`tests/data/gitlab`, `tests/data/junit`).
-- Baselines, `[[suppress]]` entries and `--fail-on` work the same in every format: `gitlab`
-  leaves baselined and suppressed findings out, `junit` marks them `skipped`, `jsonl` gives them a
-  `state`, `markdown` counts and lists them.
-- `holup bom --format spdx` writes an SPDX 3.0.1 document with the AI profile (`ai_AIPackage`,
-  base models, datasets, license, hashes, supplier) next to the CycloneDX output, validated in
-  the tests against the vendored SPDX 3.0.1 JSON schema (`tests/data/spdx3`).
-- The GitHub Action takes `step-summary: true` to write the Markdown summary to the job summary.
-- Model card and license cross-check. For `hf://` targets, and for local files with `--online` or
-  `--upstream`, holup reads the model card of the repository and of the base model from the Hub
-  API (once per repository per run) and compares the license, base model and name with the GGUF
-  metadata. Licenses are normalized first: SPDX ids, Hugging Face ids such as `llama3.1` and
-  `gemma`, and `other` with its `license_name`. New rules in the `metadata` category: `HU209` to
-  `HU215`, with `HU212` (a permissive license claimed for a base model under a custom,
-  non-commercial or copyleft license) at medium. Default scans of local files stay offline.
-- `holup inspect --online` shows the cross-check, the JSON report has a `card_check` object per
-  file, and `holup bom --online` (or an `hf://` target) puts the base model's license on its
-  `pedigree.ancestors` entry.
-- `scripts/corpus.py` runs the cross-check on every scanned repository.
 - Signature verification for OpenSSF model signing (the `model-signing` format). New command
   `holup verify-signature PATH [--signature FILE]` verifies a signature for one GGUF file or a
   model directory against a public key (`--public-key`), trusted certificates
@@ -119,6 +47,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Policy table `[policy.signature]` with `public-key`, `certificate-chain`, `ca-roots`, or
   `identity` with `issuer` (exactly one method), `trust-config`, `staging` and `require`. A
   policy that asks for verification when the extra is missing is an error, not a pass.
+- More scan report formats: `holup scan --format gitlab` (GitLab SAST report 15.2.5, with a stable
+  `id` and primary identifier per finding), `junit` (JUnit XML, one `testsuite` per file and one
+  `testcase` per finding, a `failure` at or above `--fail-on`), `markdown` (a verdict, a table of
+  files and counts, then the findings, with every string from a model shown as a code span) and
+  `jsonl` (one JSON object per finding and per file error). The tests validate the GitLab and
+  JUnit reports against vendored schemas (`tests/data/gitlab`, `tests/data/junit`).
+- Baselines, `[[suppress]]` entries and `--fail-on` work the same in every format: `gitlab`
+  leaves baselined and suppressed findings out, `junit` marks them `skipped`, `jsonl` gives them a
+  `state`, `markdown` counts and lists them.
+- `holup bom --format spdx` writes an SPDX 3.0.1 document with the AI profile (`ai_AIPackage`,
+  base models, datasets, license, hashes, supplier) next to the CycloneDX output, validated in
+  the tests against the vendored SPDX 3.0.1 JSON schema (`tests/data/spdx3`).
+- The GitHub Action takes `step-summary: true` to write the Markdown summary to the job summary.
 - Adapters and projectors. holup recognises LoRA adapter GGUFs (`general.type` `adapter`,
   `adapter.type`, `adapter.lora.alpha`, `.lora_a` and `.lora_b` tensors) and multimodal projector
   GGUFs (`general.architecture` `clip`, `clip.projector_type`, `v.*`, `a.*` and `mm.*` tensors) from
@@ -136,6 +77,69 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   and `holup.check(BASE, lora=[...], mmproj=[...])`. Rules `HU321` to `HU325`: architecture
   mismatch, LoRA shapes that do not fit the base, targets the base does not have, projector width
   different from the base's embedding width, and a file given in the wrong role.
+- Model card and license cross-check. For `hf://` targets, and for local files with `--online` or
+  `--upstream`, holup reads the model card of the repository and of the base model from the Hub
+  API (once per repository per run) and compares the license, base model and name with the GGUF
+  metadata. Licenses are normalized first: SPDX ids, Hugging Face ids such as `llama3.1` and
+  `gemma`, and `other` with its `license_name`. New rules in the `metadata` category: `HU209` to
+  `HU215`, with `HU212` (a permissive license claimed for a base model under a custom,
+  non-commercial or copyleft license) at medium. Default scans of local files stay offline.
+- `holup inspect --online` shows the cross-check, the JSON report has a `card_check` object per
+  file, and `holup bom --online` (or an `hf://` target) puts the base model's license on its
+  `pedigree.ancestors` entry.
+- `scripts/corpus.py` runs the cross-check on every scanned repository.
+- `holup watch` follows Hugging Face GGUF repositories (`--repo`, `--repos-file`, `--org` with a
+  `--max-repos` guard) against a JSON `--state` file. One Hub API call per repository detects an
+  unchanged repository; for one that moved, only new or changed files are scanned (header bytes
+  only) and the report lists files added and removed, chat templates changed (with the
+  fingerprint view and the template comparison of `holup diff`), and findings new and gone. The
+  first run records a baseline. Formats `text`, `json`, `sarif` and `markdown`; exit `0`, `1`
+  for new findings at or above `--fail-on`, `2` for errors. `--webhook URL` POSTs the JSON report
+  (https only, no redirects, 10 second timeout, never a token). HTTP 429 is retried with backoff.
+  `examples/holup-watch.yml` is a scheduled workflow that commits the state file and opens or
+  updates an issue.
+- Deep weight checks, opt in: `holup scan --weights`, `holup.check(..., weights=True)` or
+  `weights = true` in the policy read the tensor data of local files (remote targets are skipped
+  with a note and `HU335`). New category `weights`, rules `HU331` (NaN or infinite values in
+  F32, F16, BF16 or F64 tensors), `HU332` (NaN or infinite quantization scales), `HU333` (an
+  all-zero float tensor), `HU334` (all scales of a quantized tensor zero), `HU335` (data not
+  read), `HU336` (a summary of what was read) and `HU337` (types not checked). Floats are tested
+  on their raw bytes and quantized tensors through their half-precision scale fields only, with
+  bounded memory and progress output. `--weights-sample PERCENT` (policy `weights-sample`) reads
+  a fraction of each large tensor. The default scan still never reads tensor data. Layouts are
+  from llama.cpp commit `2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5`.
+- `holup lineage TARGET...` walks the base-model chain of a GGUF through fine-tunes and merges to
+  the original release (model cards over the network, for `hf://` targets and local files with
+  `--online` or `--upstream`), as a text tree or JSON with the relation, normalized license,
+  revision and gated or unavailable state at every node. Bounded by `--max-depth` (6) and
+  `--max-requests` (32), one request per repository per run, with a pause between requests.
+- New rules `HU216` (license becomes more permissive up the chain), `HU217` (loop in the chain),
+  `HU218` (ancestor card gated, missing or unreadable) and `HU219` (merge of parents with
+  incompatible licenses), category `metadata`. They run in `scan` and `inspect` wherever the
+  card cross-check runs.
+- `holup bom` carries the full ancestry: nested CycloneDX `pedigree.ancestors` and SPDX
+  `descendantOf` relationships, with licenses, when the chain was resolved.
+- License classes: PolyForm, BUSL, SSPL and Elastic licenses count as restricted and OpenMDW as
+  permissive.
+- safetensors header checks. `holup scan` and `holup inspect` read `.safetensors` files (by
+  extension or by header shape) next to GGUF: locally, in directories (`--by-magic` too), for
+  `hf://` repositories and globs including sharded models, and in the Hugging Face cache. Remote
+  scans read only the header with range requests, about 1 MiB per file. New structure rules
+  `HU021` (header length), `HU022` (invalid JSON or shape), `HU023` (duplicate key), `HU024`
+  (unknown dtype), `HU025` (shape and dtype against the byte span), `HU026` (offsets out of
+  range), `HU027` (overlap), `HU028` (gaps) and `HU029` (bytes after the last tensor). The
+  metadata rules cover `__metadata__` and the payload rules (`HU701` to `HU706`) cover unclaimed
+  bytes. `hf://ORG/REPO` now scans `.safetensors` files as well as `.gguf` files.
+- `holup serve` exposes scanning over HTTP for registries and upload pipelines, using only the
+  standard library. `POST /scan/upload` takes a file body (streamed to a temporary file, size
+  limited, deleted afterwards), `POST /scan` takes a path under a `--root` (resolved, with `..` and
+  symlink escapes refused) or, with `--allow-remote`, an `hf://` or public `https://` target.
+  Responses are the documents `scan --format json` and `--format sarif` write; `GET /healthz` and
+  `GET /rules` are there too. It binds to 127.0.0.1, takes a bearer token from `--token-file` or
+  `HOLUP_SERVE_TOKEN` (constant-time comparison), caps concurrent scans (503) and read times, and
+  answers errors with fixed JSON messages. The README has the threat model.
+- A `Dockerfile` for the service: pinned `python:3.12-slim` digest, non-root user, read-only
+  filesystem friendly, `HEALTHCHECK`. No image is published.
 
 ### Changed
 
@@ -143,6 +147,18 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `core` job runs the suite without the extra.
 - `pipeline.run_scan` is split into `scan_targets` and `finish`, so that `guard` can pair files
   before the policy and baseline are applied. `run_scan` behaves as before.
+- Scans of `hf://` targets now run the model card and license cross-check and the lineage rules,
+  which read the cards of the repository and its ancestors from the Hub: a few extra requests per
+  repository, at most 32 per run for the lineage walk.
+- `hf://ORG/REPO` without a file or glob now scans `.safetensors` files as well as `.gguf` files.
+- `holup guard` runs the llama.cpp or Ollama program it wraps once with `--version`, and nothing
+  else, before the scan to check it against the advisory table. `--dry-run` now says the command
+  was not run.
+
+### Fixed
+
+- A 4xx or 429 answer to a range request during a remote scan raised an internal error instead of
+  reporting the HTTP error, and remote errors now carry the server's `Retry-After`.
 
 ## 0.3.0
 
