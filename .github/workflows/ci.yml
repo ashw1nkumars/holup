@@ -30,6 +30,24 @@ jobs:
       - run: uv run ruff check
       - run: uv run ruff format --check
       - run: uv run pytest
+        env:
+          # The signing tests are skipped when the extra is missing; in CI that is a failure.
+          HOLUP_REQUIRE_SIGNING: "1"
+
+  core:
+    # holup's core has one dependency. The suite must pass without the signing extra, with
+    # the signing tests skipped.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen --no-dev
+      # The dev group minus the line that pulls in holup[signing].
+      - run: |
+          python3 -c "import tomllib; print(*(d for d in tomllib.load(open('pyproject.toml', 'rb'))['dependency-groups']['dev'] if not d.startswith('holup')), sep='\n')" > dev-requirements.txt
+          uv pip install -r dev-requirements.txt
+      - run: uv run --no-sync python -c "import importlib.util as u; assert u.find_spec('model_signing') is None"
+      - run: uv run --no-sync pytest
 
   site:
     runs-on: ubuntu-latest

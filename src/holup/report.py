@@ -1,7 +1,10 @@
-"""Renderers for scan results: text for people, JSON and SARIF 2.1.0 for machines."""
+"""Renderers for scan results: text for people, JSON, SARIF 2.1.0, GitLab SAST, JUnit XML,
+Markdown and JSON Lines for machines."""
 
 import json
 from collections import Counter
+from collections.abc import Sequence
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -9,7 +12,13 @@ from holup import __version__, adapters
 from holup.engine import ScanResult
 from holup.findings import Finding, Severity
 from holup.fingerprints import identity_dict
+from holup.pipeline import ScanError
 from holup.remote import human_size, is_remote
+from holup.report_common import Threshold, no_threshold
+from holup.report_gitlab import render_gitlab
+from holup.report_jsonl import render_jsonl
+from holup.report_junit import render_junit
+from holup.report_markdown import render_markdown
 from holup.rules import ALL_RULES
 from holup.stores import is_store
 from holup.suppress import SuppressedFinding
@@ -31,7 +40,7 @@ SECURITY_SEVERITY = {
     Severity.HIGH: "8.0",
     Severity.CRITICAL: "9.5",
 }
-FORMATS = ("text", "json", "sarif")
+FORMATS = ("text", "json", "sarif", "gitlab", "junit", "markdown", "jsonl")
 
 
 def _ordered(findings: list[Finding]) -> list[Finding]:
@@ -132,6 +141,10 @@ def _file_dict(r: ScanResult) -> dict[str, object]:
     if detail is not None:
         out["kind"] = detail.pop("kind")
         out[str(out["kind"])] = detail
+    if r.card_check is not None:
+        from holup.cardcheck import check_dict
+
+        out["card_check"] = check_dict(r.card_check)
     if r.baseline_applied:
         out["baselined"] = len(r.baselined)
         out["fixed"] = [e.to_dict() for e in r.fixed]
@@ -271,6 +284,23 @@ def render_sarif(results: list[ScanResult]) -> str:
     return json.dumps(document, indent=2, ensure_ascii=True) + "\n"
 
 
-def render(results: list[ScanResult], fmt: str) -> str:
+def render(
+    results: list[ScanResult],
+    fmt: str,
+    errors: Sequence[ScanError] = (),
+    threshold: Threshold = no_threshold,
+    now: datetime | None = None,
+) -> str:
+    """Render a scan. `errors` (targets that could not be scanned) appear in the formats that
+    have a place for them, and `threshold` gives each file's `--fail-on` limit for the formats
+    that show a verdict (junit, markdown)."""
+    if fmt == "gitlab":
+        return render_gitlab(results, list(errors), now)
+    if fmt == "junit":
+        return render_junit(results, list(errors), threshold, now)
+    if fmt == "markdown":
+        return render_markdown(results, list(errors), threshold)
+    if fmt == "jsonl":
+        return render_jsonl(results, list(errors))
     renderers = {"text": render_text, "json": render_json, "sarif": render_sarif}
     return renderers[fmt](results)

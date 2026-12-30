@@ -60,13 +60,14 @@ export interface CategoryCheck {
 }
 
 /** Categories whose rules run only on request, so a report without findings says nothing. */
-const OPT_IN_CATEGORIES = new Set(["provenance", "store", "policy", "intel"]);
+const OPT_IN_CATEGORIES = new Set(["provenance", "store", "policy", "intel", "signature"]);
 
 /**
  * One row per rule category in the catalog, plus any category only the report mentions.
  * An opt-in category (provenance needs `--online`, store runs only for Ollama targets, policy
- * runs only when a policy file exists, intel needs a known-bad list) is listed only when the report has findings for it,
- * because a pass would claim a check that may never have run.
+ * runs only when a policy file exists, intel needs a known-bad list, signature needs a model.sig
+ * beside the file) is listed only when the report has findings for it, because a pass would
+ * claim a check that may never have run.
  */
 export function checksFor(findings: Finding[], rules: Rule[]): CategoryCheck[] {
   const seen = new Set(findings.map((f) => f.category));

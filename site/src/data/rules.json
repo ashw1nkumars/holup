@@ -301,6 +301,55 @@
     "rationale": "Zero-width, tag and bidirectional control characters make a value read differently to a person than to a program or model."
   },
   {
+    "id": "HU209",
+    "severity": "low",
+    "category": "metadata",
+    "title": "GGUF license differs from its repository's model card",
+    "rationale": "general.license names one license and the model card of the repository the file is published in names another, so documentation built from either is wrong for the other. Names are compared after normalization (SPDX ids, Hugging Face ids such as llama3.1, and `other` with its license_name), and an unnamed custom license is compatible with any custom license. Medium when the GGUF claims a more permissive license than the card."
+  },
+  {
+    "id": "HU210",
+    "severity": "info",
+    "category": "metadata",
+    "title": "Repository license differs from its base model's",
+    "rationale": "The model card of the repository names a license that is not the base model's. A fine-tune may relicense where the base allows it, so this is informational, and low for a repository whose card says it is a quantization of the base model, which cannot change the license. Moving to a more permissive license is HU212."
+  },
+  {
+    "id": "HU211",
+    "severity": "low",
+    "category": "metadata",
+    "title": "GGUF license differs from its base model's",
+    "rationale": "general.license differs from the license of the base model's card, and there is no repository card to compare with (a local file, or a card without a license). Quantizing does not change the license of the weights."
+  },
+  {
+    "id": "HU212",
+    "severity": "medium",
+    "category": "metadata",
+    "title": "Permissive license claimed for a base model with a restrictive or custom license",
+    "rationale": "The GGUF or its repository card claims a permissive license (MIT, Apache-2.0, BSD and the like) while the base model's card names a custom, non-commercial or copyleft license such as the Llama and Gemma licenses, CC-BY-NC or the GPL. A quantizer cannot grant more rights than the base model gives, so a compliance document built from the claimed license is wrong, and the people who reuse the file inherit the problem."
+  },
+  {
+    "id": "HU213",
+    "severity": "low",
+    "category": "metadata",
+    "title": "Base model in the GGUF metadata differs from the model card's",
+    "rationale": "general.base_model.N.repo_url names repositories and the card's base_model names others, with none in common. One of the two is wrong, and the license, the template and the lineage that tools follow depend on which."
+  },
+  {
+    "id": "HU214",
+    "severity": "info",
+    "category": "metadata",
+    "title": "Model name differs from the repository's",
+    "rationale": "general.name shares no words with the repository name or the card's model_name (words such as gguf, instruct and quantization levels are ignored). It can be a harmless rename, or a file copied into the wrong repository."
+  },
+  {
+    "id": "HU215",
+    "severity": "info",
+    "category": "metadata",
+    "title": "GGUF declares no license but its card or base model names a restrictive one",
+    "rationale": "general.license is absent while the repository card or the base model's card names a custom, non-commercial or copyleft license. Anyone reading only the file cannot tell how it may be used. A missing license in front of a permissive one is common and not reported."
+  },
+  {
     "id": "HU301",
     "severity": "high",
     "category": "consistency",
@@ -553,6 +602,55 @@
     "rationale": "A byte region the GGUF structure does not account for (after the last tensor, between tensors or before the first) has a SHA-256 that is on the known-bad list. Such regions can hide an executable or an archive that a GGUF loader ignores. Regions are read from the file, over a range request for remote files, up to a size limit."
   },
   {
+    "id": "HU811",
+    "severity": "info",
+    "category": "signature",
+    "title": "File matches a valid signature",
+    "rationale": "The signature file next to this model verified against the key, certificate or Sigstore identity the policy names, and its digest for this file matches the bytes on disk. The finding says who signed and what else the signature covers. It proves the file is what that signer signed; it does not say the signer is trustworthy or that the model is safe."
+  },
+  {
+    "id": "HU812",
+    "severity": "critical",
+    "category": "signature",
+    "title": "Signature does not verify",
+    "rationale": "A signature sits next to the model, but it was not made by the key, certificate chain or Sigstore identity the policy trusts, or it has been altered. Either the file was signed by someone else, or it was changed after signing. Do not treat the model as signed."
+  },
+  {
+    "id": "HU813",
+    "severity": "critical",
+    "category": "signature",
+    "title": "File differs from what was signed",
+    "rationale": "The signature is genuine, but the SHA-256 (or other digest it records) of this file is not the one that was signed. The file was modified after signing, replaced, or truncated in transfer. This is the case signing exists to catch."
+  },
+  {
+    "id": "HU814",
+    "severity": "high",
+    "category": "signature",
+    "title": "Signature does not match the signed model as a whole",
+    "rationale": "The signature does not list this file, or it covers a directory and other files in it were changed, removed or added. A signature over a directory vouches for the exact set of files it listed; a model assembled from a different set is not what was signed."
+  },
+  {
+    "id": "HU815",
+    "severity": "low",
+    "category": "signature",
+    "title": "Signature present but not checked",
+    "rationale": "A model-signing signature is next to the file, but holup was given no key, certificate or Sigstore identity to check it against, so nothing vouches for what it claims. Name the signer in the policy (`[policy.signature]`) or run `holup verify-signature`."
+  },
+  {
+    "id": "HU816",
+    "severity": "high",
+    "category": "signature",
+    "title": "Required signature is missing",
+    "rationale": "The policy requires a signature (`signature.require`) and there is no `NAME.sig` or `model.sig` next to this file. A file without a signature cannot be tied to a publisher."
+  },
+  {
+    "id": "HU817",
+    "severity": "medium",
+    "category": "signature",
+    "title": "Signature file cannot be read",
+    "rationale": "A signature file (`NAME.sig` or `model.sig`) is next to the model but it is not a model-signing signature holup can read (not a Sigstore bundle, an unsupported predicate version, or damaged). It was ignored, so the model is effectively unsigned."
+  },
+  {
     "id": "HU501",
     "severity": "high",
     "category": "store",
@@ -579,6 +677,48 @@
     "category": "store",
     "title": "A layer does not match its digest",
     "rationale": "Ollama names each blob by the SHA-256 of its content and the manifest lists the same digest. When the content hashes to something else, the layer was changed after it was pulled, or the store is damaged. Text layers are always verified; GGUF blobs only with --verify-blobs, because hashing many gigabytes is slow."
+  },
+  {
+    "id": "HU901",
+    "severity": "high",
+    "category": "runtime",
+    "title": "llama.cpp version has a known GGUF parser advisory",
+    "rationale": "The llama.cpp build found on this machine, or named by the command `guard` wraps, is older than the build that fixed a published vulnerability in how llama.cpp reads GGUF files (CVE or GitHub security advisory). A crafted model can crash the loader or corrupt memory, so a clean scan does not make an old runtime safe. The finding names each advisory, the build that fixed it and the primary source. The severity is the advisory's."
+  },
+  {
+    "id": "HU902",
+    "severity": "high",
+    "category": "runtime",
+    "title": "Ollama version has a known GGUF loader advisory",
+    "rationale": "The Ollama version found on this machine, or named by the command `guard` wraps, is affected by a published vulnerability in how Ollama reads GGUF files when a model is created or pulled. Some entries have no fixed version recorded; update to the latest release. The severity is the advisory's."
+  },
+  {
+    "id": "HU903",
+    "severity": "info",
+    "category": "runtime",
+    "title": "Runtime version could not be determined",
+    "rationale": "holup ran the program's version flag, with a short timeout, and could not read a version from what it printed (or it did not answer). Advisories cannot be matched, so no claim is made either way. This is visibility, not a verdict."
+  },
+  {
+    "id": "HU904",
+    "severity": "medium",
+    "category": "runtime",
+    "title": "Chat template uses syntax llama.cpp's template engine cannot parse",
+    "rationale": "llama.cpp has its own Jinja engine (common/jinja). It parses set, if, for, macro, call, filter, break and continue, and nothing else: no do, with, block, extends, include, import, autoescape or raw, no `**`, no recursive loops. A template that uses one fails to parse, so llama-server --jinja refuses to start with it, and Ollama is unaffected because it uses another engine. Only constructs confirmed in the engine's source at the commit recorded in the finding are reported."
+  },
+  {
+    "id": "HU905",
+    "severity": "low",
+    "category": "runtime",
+    "title": "Chat template uses a filter, test, method or function llama.cpp's engine lacks",
+    "rationale": "The template calls a filter, `is` test, method or global function that no value type in llama.cpp's template engine provides, such as the escape filter or str.find. It parses, and fails with an error the first time a request reaches it, or silently renders something else for an undefined value. Low because the construct may sit in a branch that is never taken. Only names missing from the engine's source at the commit recorded in the finding are reported."
+  },
+  {
+    "id": "HU906",
+    "severity": "info",
+    "category": "runtime",
+    "title": "Architecture is not one llama.cpp knows",
+    "rationale": "general.architecture names an architecture that is not in llama.cpp's table at the commit recorded in the finding. A llama.cpp build from before the architecture was added, or from after it was removed, refuses to load the file; files meant for other tools that use GGUF (image models, for example) show up here too. Information only: a newer llama.cpp may know it."
   },
   {
     "id": "HU601",

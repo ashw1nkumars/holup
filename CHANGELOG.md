@@ -6,6 +6,67 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
+  `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
+  `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF
+  parser advisories that apply. `--format json`, `--fail-on` and the policy's `fail-on` and
+  `severity` table work as for `scan`. Output with no readable version is "version unknown".
+- `holup guard` probes the llama.cpp or Ollama program it wraps and warns about known advisories.
+  It refuses (exit 3) only when `--fail-on` or the policy's `fail-on` is set and an advisory
+  reaches it.
+- New category `runtime`, rules `HU901` (llama.cpp advisory), `HU902` (Ollama advisory), `HU903`
+  (version unknown), `HU904` (chat template syntax that llama.cpp's template engine cannot parse),
+  `HU905` (a filter, test, method or function it lacks) and `HU906` (a `general.architecture` it
+  does not list). `HU904` to `HU906` run in every scan, against a table read from the llama.cpp
+  source at one recorded commit (`scripts/make_llamacpp_compat.py`).
+- `src/holup/data/runtime_advisories.json`: 14 advisories (7 llama.cpp, 7 Ollama), each checked
+  against NVD or the project's own advisory, with the date of the last check.
+- More scan report formats: `holup scan --format gitlab` (GitLab SAST report 15.2.5, with a stable
+  `id` and primary identifier per finding), `junit` (JUnit XML, one `testsuite` per file and one
+  `testcase` per finding, a `failure` at or above `--fail-on`), `markdown` (a verdict, a table of
+  files and counts, then the findings, with every string from a model shown as a code span) and
+  `jsonl` (one JSON object per finding and per file error). The tests validate the GitLab and
+  JUnit reports against vendored schemas (`tests/data/gitlab`, `tests/data/junit`).
+- Baselines, `[[suppress]]` entries and `--fail-on` work the same in every format: `gitlab`
+  leaves baselined and suppressed findings out, `junit` marks them `skipped`, `jsonl` gives them a
+  `state`, `markdown` counts and lists them.
+- `holup bom --format spdx` writes an SPDX 3.0.1 document with the AI profile (`ai_AIPackage`,
+  base models, datasets, license, hashes, supplier) next to the CycloneDX output, validated in
+  the tests against the vendored SPDX 3.0.1 JSON schema (`tests/data/spdx3`).
+- The GitHub Action takes `step-summary: true` to write the Markdown summary to the job summary.
+- Model card and license cross-check. For `hf://` targets, and for local files with `--online` or
+  `--upstream`, holup reads the model card of the repository and of the base model from the Hub
+  API (once per repository per run) and compares the license, base model and name with the GGUF
+  metadata. Licenses are normalized first: SPDX ids, Hugging Face ids such as `llama3.1` and
+  `gemma`, and `other` with its `license_name`. New rules in the `metadata` category: `HU209` to
+  `HU215`, with `HU212` (a permissive license claimed for a base model under a custom,
+  non-commercial or copyleft license) at medium. Default scans of local files stay offline.
+- `holup inspect --online` shows the cross-check, the JSON report has a `card_check` object per
+  file, and `holup bom --online` (or an `hf://` target) puts the base model's license on its
+  `pedigree.ancestors` entry.
+- `scripts/corpus.py` runs the cross-check on every scanned repository.
+- Signature verification for OpenSSF model signing (the `model-signing` format). New command
+  `holup verify-signature PATH [--signature FILE]` verifies a signature for one GGUF file or a
+  model directory against a public key (`--public-key`), trusted certificates
+  (`--certificate-chain`, or `--ca-roots` for the public CA roots in `certifi`) or a Sigstore
+  identity (`--identity` with `--issuer`, `--trust-config`, `--staging`), and prints who signed it
+  and every covered file with its digest. SHA-256, BLAKE2 and BLAKE3, whole-file and sharded
+  signatures are supported. Exit codes: `0` verified, `1` does not verify or does not match,
+  `2` usage error, unreadable signature or missing extra. A separate command from `holup verify`,
+  which compares a hash.
+- The check needs the new optional extra: `pip install 'holup[signing]'` (the `model-signing`
+  package from the Sigstore authors, plus `certifi` and `pyopenssl`, which it imports without
+  declaring in 1.1.1). It is imported only when a signature is checked, so `jinja2` stays holup's
+  only runtime dependency. Without the extra the commands say how to install it and exit `2`.
+  Key and certificate checks are offline; Sigstore verification fetches its trust root.
+- New category `signature` with rules `HU811` to `HU817`. `holup scan` looks for `NAME.sig` or
+  `model.sig` next to each local file: `HU811` valid (info), `HU812` does not verify (critical),
+  `HU813` file differs from what was signed (critical), `HU814` file not listed, or other files of
+  a signed directory changed (high), `HU815` present but not checked (low), `HU816` required
+  signature missing (high), `HU817` unreadable signature (medium).
+- Policy table `[policy.signature]` with `public-key`, `certificate-chain`, `ca-roots`, or
+  `identity` with `issuer` (exactly one method), `trust-config`, `staging` and `require`. A
+  policy that asks for verification when the extra is missing is an error, not a pass.
 - Adapters and projectors. holup recognises LoRA adapter GGUFs (`general.type` `adapter`,
   `adapter.type`, `adapter.lora.alpha`, `.lora_a` and `.lora_b` tensors) and multimodal projector
   GGUFs (`general.architecture` `clip`, `clip.projector_type`, `v.*`, `a.*` and `mm.*` tensors) from
@@ -26,6 +87,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- CI installs the signing extra with the dev dependencies and fails if its tests are skipped. A new
+  `core` job runs the suite without the extra.
 - `pipeline.run_scan` is split into `scan_targets` and `finish`, so that `guard` can pair files
   before the policy and baseline are applied. `run_scan` behaves as before.
 

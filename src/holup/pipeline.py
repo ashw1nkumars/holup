@@ -11,6 +11,8 @@ from datetime import date
 from pathlib import Path
 
 from holup.baseline import Baseline, apply_baseline
+from holup.cardcheck import CardCheck
+from holup.cards import CardCache
 from holup.engine import ScanResult, scan_path, scan_remote
 from holup.findings import Finding, Severity
 from holup.gguf import ByteCapReached, GGUFFile, Limits
@@ -42,6 +44,7 @@ from holup.remote import (
 )
 from holup.rules.intel import FILE_MATCH, REGION_MATCH, TEMPLATE_MATCH
 from holup.rules.template import TEMPLATE_KEY, extract_templates
+from holup.signing import TrustError
 from holup.stores import StoreItem, expand_store, has_gguf_magic, is_store, store_findings
 from holup.textutil import printable
 
@@ -188,6 +191,45 @@ def add_provenance(
         findings = kept
     result.findings.extend(findings)
     return report, None
+
+
+def wants_card_check(item: Item, asked: bool) -> bool:
+    """The cross-check runs when network access was asked for, or for an hf:// file."""
+    return asked or (isinstance(item, RemoteFile) and item.repo is not None)
+
+
+def add_card_check(
+    result: ScanResult,
+    item: Item,
+    upstream: HfTarget | None,
+    options: RemoteOptions,
+    ignore: IgnoreRules | None,
+    cards: CardCache,
+    warn: Say = report_failure,
+    asked: bool = True,
+) -> CardCheck | None:
+    """Add HU209 to HU215 to a scan result. A card that cannot be read is listed in the report
+    (`holup inspect --online`, the JSON), not a finding and not a warning."""
+    from holup.cardcheck import card_findings, check_cards
+
+    repo = item.repo if isinstance(item, RemoteFile) else None
+    shown = printable(result.path, 200)
+    try:
+        check = check_cards(
+            result.gguf, options, cards, path=result.path, explicit=upstream, repo=repo
+        )
+    except OSError as exc:
+        if asked:
+            warn(f"{shown}: card check failed: {printable(str(exc), 200)}")
+        return None
+    findings = card_findings(check)
+    if ignore is not None:
+        kept = [f for f in findings if not ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+    result.card_check = check
+    return check
 
 
 def source_repo(item: "Item") -> str | None:
@@ -351,17 +393,46 @@ def add_known_bad(
     result.findings.extend(findings)
 
 
-def fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
-    """Whether a file has a finding at or above its threshold: --fail-on, else the policy's
-    (base, then overrides for the path), else medium."""
+def add_signature(
+    result: ScanResult, path: Path, settings: "ScanSettings", cache: dict[object, object]
+) -> None:
+    """HU811 to HU817 from the `model.sig` beside a local file. Raises OSError when the check
+    could not run (a file or the Sigstore trust root could not be read)."""
+    from holup.signing import scan_findings
+
+    wanted = settings.policy.signature if settings.policy is not None else None
+    trust = wanted.trust if wanted is not None else None
+    findings = scan_findings(path, trust, bool(wanted and wanted.require), cache)
+    if settings.ignore is not None:
+        kept = [f for f in findings if not settings.ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+
+
+def check_signing_ready(policy: Policy | None) -> None:
+    """Raises SigningUnavailable when the policy asks for verification and the extra is missing,
+    so a scan that cannot check what the policy requires fails instead of passing quietly."""
+    from holup.signing import SigningUnavailable, available
+
+    if policy is not None and policy.signature is not None and not available():
+        raise SigningUnavailable
+
+
+def threshold_for(path: str, cli: str | None, policy: Policy | None) -> Severity | None:
+    """The severity at or above which a file fails: --fail-on, else the policy's (base, then
+    overrides for the path), else medium. None means `none`."""
     word = cli
     if word is None and policy is not None:
-        word = policy.fail_on_for(result.path)
+        word = policy.fail_on_for(path)
     word = (word or "medium").lower()
-    if word == "none":
-        return False
-    threshold = Severity.parse(word)
-    return any(f.severity >= threshold for f in result.findings)
+    return None if word == "none" else Severity.parse(word)
+
+
+def fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
+    """Whether a file has a finding at or above its threshold."""
+    threshold = threshold_for(result.path, cli, policy)
+    return threshold is not None and any(f.severity >= threshold for f in result.findings)
 
 
 def parse_upstream(text: str) -> HfTarget:
@@ -466,6 +537,8 @@ def scan_targets(
     options = settings.options
     hub: dict[tuple[str, str, str], object] = {}
     known_notes: set[str] = set()
+    signature_cache: dict[object, object] = {}
+    cards = CardCache()
 
     def failing(target: str) -> Say:
         def fail(message: str) -> None:
@@ -498,8 +571,26 @@ def scan_targets(
                 )
             elif settings.fingerprints:
                 add_offline_provenance(result, settings.ignore, source_repo(item))
+            asked = settings.runs_provenance
+            if wants_card_check(item, asked):
+                add_card_check(
+                    result,
+                    item,
+                    settings.upstream,
+                    options,
+                    settings.ignore,
+                    cards,
+                    settings.warn,
+                    asked,
+                )
             if settings.known_bad is not None and not settings.known_bad.empty:
                 add_known_bad(result, item, settings.known_bad, settings, hub, known_notes)
+            if isinstance(item, Path):
+                try:
+                    add_signature(result, item, settings, signature_cache)
+                except (OSError, TrustError) as exc:
+                    reason = printable(getattr(exc, "strerror", None) or str(exc), 200)
+                    failing(display(item))(f"{printable(result.path, 200)}: signature: {reason}")
             scanned.append(Scanned(item, result, report, reason, (roles or {}).get(raw)))
     for message in sorted(known_notes):
         settings.note(message)

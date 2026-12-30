@@ -18,6 +18,9 @@ from holup.baseline import (
     without_fixed,
     write_baseline,
 )
+from holup.cardcheck import base_card
+from holup.cardcheck import text_lines as card_text_lines
+from holup.cards import Card, CardCache
 from holup.carve import carve_file
 from holup.docs import rules_markdown
 from holup.engine import ScanResult
@@ -32,6 +35,8 @@ from holup.pairing import plan
 from holup.pipeline import (
     Item,
     ScanSettings,
+    add_card_check,
+    check_signing_ready,
     expand,
     fails,
     identify_templates,
@@ -46,6 +51,8 @@ from holup.pipeline import (
     scan_error,
     scan_item,
     source_repo,
+    threshold_for,
+    wants_card_check,
 )
 from holup.pipeline import display as item_display
 from holup.policy import (
@@ -74,6 +81,13 @@ from holup.remote import (
 from holup.report import FORMATS, render
 from holup.rules import ALL_RULES, rule_by_id
 from holup.rules.template import extract_templates
+from holup.runtimes import (
+    find_runtimes,
+    load_advisories,
+    render_text,
+    runtime_findings,
+    to_dict,
+)
 from holup.stores import (
     STORES,
     StoreItem,
@@ -177,7 +191,8 @@ def _add_upstream_flag(parser: argparse.ArgumentParser) -> None:
         "--upstream",
         type=_upstream_target,
         metavar="hf://ORG/REPO[@REV]",
-        help="compare chat templates with this repository instead of the one the file names",
+        help="compare chat templates and model cards with this repository instead of the one "
+        "the file names",
     )
 
 
@@ -358,6 +373,12 @@ def build_parser() -> argparse.ArgumentParser:
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
     inspect.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
     _add_policy_flags(inspect)
+    inspect.add_argument(
+        "--online",
+        action="store_true",
+        help="compare the license and base model with the model cards (needs network)",
+    )
+    _add_upstream_flag(inspect)
     _add_remote_flags(inspect)
 
     template = sub.add_parser("template", help="analyze the chat templates in a file")
@@ -398,14 +419,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_remote_flags(diff)
 
-    bom = sub.add_parser("bom", help="write a CycloneDX ML-BOM for GGUF files")
+    bom = sub.add_parser("bom", help="write a CycloneDX or SPDX ML-BOM for GGUF files")
     bom.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory, URL or store")
     bom.add_argument("--output", help="write the BOM to this file instead of stdout")
+    bom.add_argument(
+        "--format",
+        choices=("cyclonedx", "spdx"),
+        default="cyclonedx",
+        help="CycloneDX 1.6 (default) or SPDX 3.0 with the AI profile",
+    )
     bom.add_argument(
         "--hash",
         action="store_true",
         help="hash local and store files in full (hf:// hashes come from the Hub, no download)",
     )
+    bom.add_argument(
+        "--online",
+        action="store_true",
+        help="add the base models' licenses from their model cards (needs network)",
+    )
+    _add_upstream_flag(bom)
     _add_remote_flags(bom)
 
     san = sub.add_parser(
@@ -473,6 +506,46 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--format", choices=("text", "json"), default="text")
     _add_remote_flags(verify)
 
+    vsig = sub.add_parser(
+        "verify-signature",
+        help="verify an OpenSSF model signing signature for a file or model directory",
+        description="Check a model-signing signature (a Sigstore bundle, by convention "
+        "model.sig) against a public key, trusted certificates or a Sigstore identity, and "
+        "show who signed it and what it covers. Needs the signing extra: pip install "
+        "'holup[signing]'. Exit codes: 0 verified, 1 does not verify or does not match, 2 "
+        "usage error, unreadable signature or missing extra.",
+    )
+    vsig.add_argument("path", help="a local GGUF file or a model directory")
+    vsig.add_argument(
+        "--signature",
+        metavar="FILE",
+        help="the signature file (default: NAME.sig or model.sig beside a file or in a directory)",
+    )
+    vsig.add_argument("--public-key", metavar="FILE", help="verify against this PEM public key")
+    vsig.add_argument(
+        "--certificate-chain",
+        action="append",
+        metavar="FILE",
+        help="verify against these trusted PEM certificates (repeat for several)",
+    )
+    vsig.add_argument(
+        "--ca-roots",
+        action="store_true",
+        help="verify a certificate signature against the CA roots that ship with certifi",
+    )
+    vsig.add_argument("--identity", help="Sigstore: the expected signer, for example an e-mail")
+    vsig.add_argument(
+        "--issuer",
+        help="Sigstore: the expected OIDC issuer, for example https://accounts.google.com",
+    )
+    vsig.add_argument(
+        "--trust-config",
+        metavar="FILE",
+        help="Sigstore: a private instance's trust configuration (no public trust root fetch)",
+    )
+    vsig.add_argument("--staging", action="store_true", help="Sigstore: use the staging instance")
+    vsig.add_argument("--format", choices=("text", "json"), default="text")
+
     carve = sub.add_parser(
         "carve",
         help="write the hidden regions of a local file out as inert files",
@@ -502,6 +575,30 @@ def build_parser() -> argparse.ArgumentParser:
     check.add_argument("--format", choices=("text", "json"), default="text")
     init = policy_sub.add_parser("init", help="print a commented starter policy")
     init.add_argument("--output", help="write to this file; refuses to overwrite it")
+
+    runtimes = sub.add_parser(
+        "runtimes",
+        help="list the llama.cpp and Ollama programs on this machine and their known advisories",
+        description="Find llama.cpp programs (llama, llama-server, llama-cli, ...) and Ollama on "
+        "PATH, read each version by running `PROGRAM --version` (nothing else is run, with a "
+        "short timeout) and print the GGUF parser advisories that apply (rules HU901 to HU903). "
+        "Exit 1 when one is at or above --fail-on.",
+    )
+    runtimes.add_argument("--format", choices=("text", "json"), default="text")
+    runtimes.add_argument(
+        "--search",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="also look in this directory, for example a llama.cpp build/bin (repeatable)",
+    )
+    runtimes.add_argument(
+        "--fail-on",
+        metavar="SEVERITY",
+        help="exit 1 when an advisory is at or above this severity: info, low, medium, high, "
+        "critical or none (default: the policy's fail-on, else medium)",
+    )
+    _add_policy_flags(runtimes)
 
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
@@ -544,6 +641,10 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
         print("tensor types: " + ", ".join(f"{n} x {name}" for name, n in types.most_common()))
     for identity in result.identities:
         print(f"template: {identity_text(identity)}")
+    if result.card_check is not None:
+        print("model card cross-check:")
+        for line in card_text_lines(result.card_check):
+            print(line)
     print(f"findings: {len(result.findings)}")
     for finding in sorted(result.findings, key=lambda f: -f.severity):
         print(_finding_line(finding))
@@ -623,6 +724,7 @@ def _prepare(
             Severity.parse(fail_on)
         ignore = resolve_ignore(args.ignore_file)
         policy = _load_policy(args)
+        check_signing_ready(policy)
         baseline = load_baseline(baseline_path) if baseline_path else None
         known = resolve_known_bad(getattr(args, "known_bad", None), policy)
     except (ValueError, OSError) as exc:
@@ -668,7 +770,12 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     settings = _scan_settings(args, policy, ignore, options, on_hash, baseline, known)
     outcome = run_scan(targets, settings, report_failure, roles)
-    report = render(outcome.results, args.format)
+    report = render(
+        outcome.results,
+        args.format,
+        outcome.errors,
+        lambda r: threshold_for(r.path, args.fail_on, policy),
+    )
     if args.output:
         try:
             Path(args.output).write_text(report, encoding="utf-8")
@@ -747,6 +854,7 @@ def _scan_all(
         report_failure(message)
 
     results: list[ScanResult] = []
+    cards = CardCache()
     for item in expand(args.files, options, False, fail):
         try:
             result = scan_item(item, Limits(), None, options)
@@ -754,6 +862,18 @@ def _scan_all(
             fail(scan_error(item, exc))
             continue
         identify_templates(result, source_repo(item))
+        asked = bool(getattr(args, "online", False) or getattr(args, "upstream", None))
+        if wants_card_check(item, asked):
+            add_card_check(
+                result,
+                item,
+                getattr(args, "upstream", None),
+                options,
+                None,
+                cards,
+                report_failure,
+                asked,
+            )
         if policy is not None:
             apply_policy(policy, result, policy_source(item))
         results.append(result)
@@ -796,7 +916,11 @@ def _print_templates(result: ScanResult, show: bool) -> None:
         return
     for key, source, _ in templates:
         print(f"{key}: {len(source)} characters")
-        found = [f for f in result.findings if f.category == "chat-template" and f.location == key]
+        found = [
+            f
+            for f in result.findings
+            if f.category in ("chat-template", "runtime") and f.location == key
+        ]
         for finding in sorted(found, key=lambda f: -f.severity):
             print(_finding_line(finding))
         if not found:
@@ -967,7 +1091,7 @@ def _bom_source(
 
 
 def _cmd_bom(args: argparse.Namespace) -> int:
-    from holup import bom
+    from holup import bom, spdx
 
     options = _remote_options(args)
     if options is None:
@@ -980,8 +1104,10 @@ def _cmd_bom(args: argparse.Namespace) -> int:
         report_failure(message)
 
     listings: Listings = {}
+    cards = CardCache()
     taken: set[str] = set()
     components: list[dict[str, object]] = []
+    described: list[tuple[ScanResult, bom.Source]] = []
     for item in expand(args.targets, options, True, fail):
         try:
             result = scan_item(item, Limits(), None, options, header_hash=True)
@@ -993,12 +1119,23 @@ def _cmd_bom(args: argparse.Namespace) -> int:
         except OSError as exc:
             fail(scan_error(item, exc))
             continue
-        components.append(bom.component(result, source, taken))
+        base_cards: dict[int, Card] = {}
+        asked = bool(args.online or args.upstream)
+        if wants_card_check(item, asked):
+            check = add_card_check(
+                result, item, args.upstream, options, None, cards, report_failure, asked
+            )
+            base_cards = {n: card for n in range(8) if (card := base_card(check, n)) is not None}
+        components.append(bom.component(result, source, taken, base_cards))
+        described.append((result, source))
     if not components:
         if not failed:
             report_failure("nothing to describe: no GGUF files found")
         return EXIT_USAGE
-    text = bom.render(bom.build_bom(components))
+    if args.format == "spdx":
+        text = spdx.render(spdx.build_spdx(described))
+    else:
+        text = bom.render(bom.build_bom(components))
     if args.output:
         try:
             Path(args.output).write_text(text, encoding="utf-8")
@@ -1043,6 +1180,57 @@ def _cmd_sanitize(args: argparse.Namespace) -> int:
     render = san.render_json if args.format == "json" else san.render_text
     sys.stdout.write(render(plan, args.dry_run))
     return EXIT_FINDINGS if args.dry_run and plan.changed else EXIT_OK
+
+
+def _cmd_verify_signature(args: argparse.Namespace) -> int:
+    from holup import signing
+
+    model = Path(args.path)
+    if not model.exists():
+        report_failure(f"no such file or directory: {printable(args.path, 200)}")
+        return EXIT_USAGE
+    chain = tuple(Path(p) for p in args.certificate_chain or ())
+    trust = signing.Trust(
+        public_key=Path(args.public_key) if args.public_key else None,
+        certificate_chain=chain,
+        ca_roots=args.ca_roots,
+        identity=args.identity,
+        issuer=args.issuer,
+        trust_config=Path(args.trust_config) if args.trust_config else None,
+        staging=args.staging,
+    )
+    try:
+        trust.check()
+    except ValueError as exc:
+        report_failure(
+            f"{exc} (--public-key, --certificate-chain or --ca-roots, or --identity with --issuer)"
+        )
+        return EXIT_USAGE
+    sigfile = Path(args.signature) if args.signature else signing.find_signature(model)
+    if sigfile is None or not sigfile.is_file():
+        shown = printable(args.signature or " or ".join(signing.signature_names(model)), 200)
+        report_failure(f"no signature file found ({shown}); give one with --signature FILE")
+        return EXIT_USAGE
+    for needed in (trust.public_key, trust.trust_config, *trust.certificate_chain):
+        if needed is not None and not needed.is_file():
+            report_failure(f"no such file: {printable(needed.as_posix(), 200)}")
+            return EXIT_USAGE
+    if not signing.available():
+        report_failure(str(signing.SigningUnavailable()))
+        return EXIT_USAGE
+    if trust.needs_network:
+        report_note("Sigstore verification fetches the Sigstore trust root over the network")
+    try:
+        result = signing.verify_model(model, sigfile, trust)
+    except (signing.SigningUnavailable, signing.SignatureFormatError, signing.TrustError) as exc:
+        report_failure(f"{printable(str(sigfile), 200)}: {exc}")
+        return EXIT_USAGE
+    except OSError as exc:
+        report_failure(f"cannot verify: {printable(exc.strerror or str(exc), 300)}")
+        return EXIT_USAGE
+    render = signing.render_json if args.format == "json" else signing.render_text
+    sys.stdout.write(render(result))
+    return signing.exit_code(result)
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -1267,6 +1455,32 @@ def _cmd_rules(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_runtimes(args: argparse.Namespace) -> int:
+    try:
+        if args.fail_on is not None and args.fail_on.lower() != "none":
+            Severity.parse(args.fail_on)
+        policy = _load_policy(args)
+    except (ValueError, OSError) as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    table = load_advisories()
+    found = find_runtimes(args.search)
+    if args.format == "json":
+        sys.stdout.write(json.dumps(to_dict(found, table), indent=2, ensure_ascii=True) + "\n")
+    else:
+        sys.stdout.write(render_text(found, table))
+    word = args.fail_on
+    if word is None and policy is not None:
+        word = policy.fail_on
+    word = (word or "medium").lower()
+    if word == "none":
+        return EXIT_OK
+    threshold = Severity.parse(word)
+    levels = policy.severity if policy is not None else {}
+    failed = any(f.severity >= threshold for r in found for f in runtime_findings(r, levels))
+    return EXIT_FINDINGS if failed else EXIT_OK
+
+
 def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
     command: list[str] | None = args.guard_command
     if not command:
@@ -1320,11 +1534,13 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "diff": _cmd_diff,
         "bom": _cmd_bom,
         "verify": _cmd_verify,
+        "verify-signature": _cmd_verify_signature,
         "carve": _cmd_carve,
         "sanitize": _cmd_sanitize,
         "stores": _cmd_stores,
         "policy": _cmd_policy,
         "rules": _cmd_rules,
+        "runtimes": _cmd_runtimes,
     }
     handler = handlers.get(args.command)
     if handler is None:

@@ -31,9 +31,11 @@ from urllib.parse import parse_qs, quote, urlsplit
 
 import holup
 import holup.remote as remote
+from holup.cardcheck import check_dict
+from holup.cards import CardCache
 from holup.engine import ScanResult, scan_remote
 from holup.findings import Finding, Severity
-from holup.pipeline import add_provenance
+from holup.pipeline import add_card_check, add_provenance
 from holup.provenance import label
 from holup.remote import (
     HfTarget,
@@ -368,7 +370,7 @@ def provenance_dict(report: object, reason: str | None, notes: list[str]) -> dic
 
 
 def scan_file(
-    repo: str, name: str, commit: str | None, options: RemoteOptions
+    repo: str, name: str, commit: str | None, options: RemoteOptions, cards: CardCache | None = None
 ) -> tuple[dict[str, object], bool]:
     """Scan one file. Returns its record and whether the request budget ran out mid-way."""
     org, _, short = repo.partition("/")
@@ -395,6 +397,9 @@ def scan_file(
     report, reason = add_provenance(
         result, item, None, options, None, lambda m: notes.append(printable(m, 200))
     )
+    check = add_card_check(result, item, None, options, None, cards or CardCache(), asked=False)
+    if check is not None:
+        record["card_check"] = check_dict(check)
     offline = len(record["findings_offline"])  # type: ignore[arg-type]
     record["findings_online"] = [finding_dict(f) for f in result.findings[offline:]]
     record["fetched"] = result.fetched
@@ -455,6 +460,7 @@ class Run:
     gate: Gate
     progress: Callable[[str], None] = lambda message: None
     scanned: int = 0
+    cards: CardCache = field(default_factory=CardCache)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
 
@@ -475,7 +481,7 @@ def process_repo(run: Run, rank: int, repo: str, downloads: int | None) -> None:
         run.writer.append({**base, "status": "no-gguf", "errors": []})
         return
     for pick in picks:
-        record, stop = scan_file(repo, pick.name, listing.commit, run.options)
+        record, stop = scan_file(repo, pick.name, listing.commit, run.options, run.cards)
         if stop or run.gate.exhausted:
             return  # not recorded, so a rerun scans this repository again
         run.writer.append({**base, "role": pick.role, **record})

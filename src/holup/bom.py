@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
 from holup import __version__
+from holup.cards import Card
 from holup.engine import ScanResult
 from holup.findings import Severity
 from holup.ggml_types import FILE_TYPES, GGML_TYPES
@@ -164,9 +165,27 @@ def _entity(name: str | None) -> dict[str, str] | None:
     return {"name": name} if name else None
 
 
-def _ancestors(bases: dict[int, dict[str, str | None]]) -> list[dict[str, object]]:
+def card_licenses(card: Card) -> list[dict[str, object]]:
+    """CycloneDX license entries for a model card: SPDX ids where the card uses one."""
+    entries: list[dict[str, object]] = []
+    for value in card.licenses:
+        known = spdx_id(value)
+        if known:
+            entries.append({"license": {"id": known}})
+        else:
+            name = card.license_name if value.lower() == "other" and card.license_name else value
+            license_: dict[str, object] = {"name": name}
+            if card.license_link:
+                license_["url"] = card.license_link
+            entries.append({"license": license_})
+    return entries
+
+
+def _ancestors(
+    bases: dict[int, dict[str, str | None]], cards: dict[int, Card] | None = None
+) -> list[dict[str, object]]:
     ancestors: list[dict[str, object]] = []
-    for base in bases.values():
+    for n, base in bases.items():
         name = base["name"] or base["repo_url"] or base["url"]
         if not name:
             continue
@@ -184,6 +203,8 @@ def _ancestors(bases: dict[int, dict[str, str | None]]) -> list[dict[str, object
         ]
         if refs:
             item["externalReferences"] = refs
+        if cards and n in cards:
+            item["licenses"] = card_licenses(cards[n])
         ancestors.append(item)
     return ancestors
 
@@ -281,7 +302,12 @@ def bom_ref(display: str, taken: set[str]) -> str:
     return ref
 
 
-def component(result: ScanResult, source: Source, taken: set[str]) -> dict[str, object]:
+def component(
+    result: ScanResult,
+    source: Source,
+    taken: set[str],
+    base_cards: dict[int, Card] | None = None,
+) -> dict[str, object]:
     gguf = result.gguf
     name = _text(gguf, "general.name") or _clip(source.fallback_name)
     out: dict[str, object] = {
@@ -313,7 +339,7 @@ def component(result: ScanResult, source: Source, taken: set[str]) -> dict[str, 
     refs = _external_references(gguf, source, bases)
     if refs:
         out["externalReferences"] = refs
-    ancestors = _ancestors(bases)
+    ancestors = _ancestors(bases, base_cards)
     if ancestors:
         out["pedigree"] = {"ancestors": ancestors}
     parameters: dict[str, object] = {}

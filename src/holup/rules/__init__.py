@@ -4,12 +4,15 @@ from holup.findings import Finding, Rule
 from holup.gguf import GGUFFile
 from holup.rules import (
     adapters,
+    cardcheck,
     consistency,
     intel,
     metadata,
     payload,
     policy,
     provenance,
+    runtime,
+    signature,
     store,
     structure,
     template,
@@ -22,13 +25,16 @@ ALL_RULES: tuple[Rule, ...] = (
     structure.RULES
     + template.RULES
     + metadata.RULES
+    + cardcheck.RULES
     + consistency.RULES
     + adapters.RULES
     + tokenizer.RULES
     + payload.RULES
     + provenance.RULES
     + intel.RULES
+    + signature.RULES
     + store.RULES
+    + runtime.RULES
     + policy.RULES
 )
 CHECKS: tuple[Check, ...] = (
@@ -38,6 +44,7 @@ CHECKS: tuple[Check, ...] = (
     consistency.check,
     adapters.check,
     tokenizer.check,
+    runtime.check,
 )
 
 

@@ -102,9 +102,9 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 15 | Baselines and annotated suppressions | Workflow | Medium | Medium | S | Done, #32 |
 | 16 | Runtime compatibility and parser-CVE warnings | Detection | Medium | High | M | Later |
 | 17 | Signature verification | Supply chain | Medium | Medium | L | Later |
-| 18 | More report formats, SPDX 3 AI included | Workflow | Medium | Low | S | Later |
+| 18 | More report formats, SPDX 3 AI included | Workflow | Medium | Low | S | Done |
 | 19 | Adapters and projectors | Detection | Medium | Medium | M | Later |
-| 20 | Model card and license cross-check | Supply chain | Medium | Medium | M | Later |
+| 20 | Model card and license cross-check | Supply chain | Medium | Medium | M | Done, #43 |
 | 21 | Hub watch | Reach | Medium | Medium | M | Later |
 | 22 | Deep weight checks | Detection | Medium | High | L | Later |
 | 23 | Lineage report | Supply chain | Medium | Medium | M | Later |
@@ -184,10 +184,14 @@ Linux and Windows (#29).
 16. **Runtime compatibility and parser-CVE warnings.** Flag template features that llama.cpp's
     template engine or Ollama do not support, and architectures a given runtime cannot load. Have
     `guard` warn when the installed llama.cpp or Ollama version has a known GGUF parser CVE, from a
-    table checked against NVD.
+    table checked against NVD. Built in #41 (rules HU901 to HU906).
 17. **Signature verification.** Verify OpenSSF model-signing signatures and show who signed a
-    file. As an optional extra, so the core keeps a single dependency. Lower than before because no
-    evidence was found that GGUF publishers sign today.
+    file. As an optional extra, so the core keeps a single dependency. It was ranked low because no
+    evidence was found that GGUF publishers sign. A check of the top GGUF repositories of 14 popular
+    Hugging Face accounts in December 2026 found one that does: `ibm-granite` ships a `.sig` per GGUF
+    file (a certificate signature) or a `model.sig` for the repository (a Sigstore signature from
+    `Granite-sign@ibm.com`), and the other 13 ship none. Built (rules HU811 to HU817): `holup
+    verify-signature`, a scan check for `NAME.sig` and `model.sig`, and a `[policy.signature]` table.
 18. **More report formats.** GitLab SAST, JUnit XML, a Markdown summary for pull requests, JSON
     Lines, and an SPDX 3 AI-profile document next to the CycloneDX ML-BOM.
 19. **Adapters and projectors.** First-class support for LoRA adapter GGUFs (checked against the

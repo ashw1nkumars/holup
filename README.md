@@ -38,6 +38,9 @@ or `pipx install holup`, or `pip install holup`.
 To get unreleased `main`, install from git: `uv tool install git+https://github.com/ashw1nkumars/holup`.
 From a checkout: `uv sync` then `uv run holup ...`.
 
+Signature verification is an optional extra, `pip install 'holup[signing]'` (see
+[Verify a signature](#verify-a-signature)). Without it everything else works unchanged.
+
 ## Use
 
 ```
@@ -45,6 +48,7 @@ holup scan models/ other.gguf                 # files and directories, text outp
 holup scan models/ --format sarif --output holup.sarif
 holup scan models/ --fail-on high             # exit 1 only for high or critical findings
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
+holup inspect model.gguf --online             # cross-check the license and base model with the model cards
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
 holup scan base.gguf --lora a.gguf --mmproj p.gguf   # check an adapter and a projector against their base
@@ -54,15 +58,18 @@ holup carve model.gguf --output carved/       # write hidden executables or arch
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup verify-signature model.gguf --public-key key.pub   # check an OpenSSF model signing signature
 holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
 holup baseline create . --output holup-baseline.json   # then `scan --baseline` fails only on new findings
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
+holup runtimes                                # llama.cpp and Ollama on this machine, with known GGUF parser advisories
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
 Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `medium`), `2` usage or I/O
-error. Formats: `text`, `json`, `sarif` (SARIF 2.1.0, with a `security-severity` per rule).
+error. Formats: `text`, `json`, `sarif` (SARIF 2.1.0, with a `security-severity` per rule), `gitlab`,
+`junit`, `markdown` and `jsonl` (see [Report formats](#report-formats)).
 
 Limits are configurable with `--max-string-bytes`, `--max-array-length` and `--max-array-depth`.
 
@@ -135,6 +142,42 @@ names and shape conventions come from llama.cpp at commit
 `gguf-py/gguf/constants.py` and `tools/mtmd`). The table of tensor names per architecture is
 `src/holup/data/decoder_tensors.json`, rebuilt with `scripts/make_decoder_tensors.py`. In Python,
 `holup.check("base.gguf", lora=["a.gguf"], mmproj=["p.gguf"])` does the same.
+
+### Runtime advisories and compatibility
+
+GGUF parsers have had real vulnerabilities, so a clean scan does not help if the program that
+loads the file is old. `holup runtimes` finds the llama.cpp programs (`llama`, `llama-server`,
+`llama-cli`, `llama-run`, `llama-mtmd-cli`) and Ollama on `PATH`, reads each version by running
+`PROGRAM --version` with a 5 second timeout (nothing else is ever run), and prints the advisories
+that apply (rules `HU901` to `HU903`, category `runtime`).
+
+```
+holup runtimes                       # exit 1 when an advisory is at or above medium (--fail-on)
+holup runtimes --search ~/llama.cpp/build/bin --format json
+holup guard --fail-on high -- llama-server -m model.gguf   # refuse to start an affected llama.cpp
+```
+
+- The table is `src/holup/data/runtime_advisories.json`: CVEs and GitHub security advisories for
+  llama.cpp (build numbers, `b5662`) and Ollama (semver) about GGUF and model loading, each read
+  from NVD or the project's own advisory, with the date the table was last checked. RPC-server,
+  API-only and tokenizer-input bugs are out of scope. Output that holds no version is reported as
+  `HU903` (version unknown), never an error. Ollama's `--version` also asks the local server;
+  when none answers, the client's version is used.
+- `holup guard` probes the program it wraps when that program is a llama.cpp program or `ollama`,
+  and warns on stderr. It refuses (exit `3`) only when you set a threshold that the advisory
+  reaches: `--fail-on` or the policy's `fail-on`. Rule severities can be changed or turned off in
+  the policy's `severity` table like any other rule. Advisories do not go through ignore files or
+  baselines, which are about files.
+- In every scan, `HU904` to `HU906` compare the file with what llama.cpp accepts, read from its
+  source at one recorded commit (`src/holup/data/llamacpp_compat.json`, rebuilt by
+  `scripts/make_llamacpp_compat.py`). `HU904`: a chat template tag or operator llama.cpp's own
+  Jinja engine does not parse (`do`, `with`, `block`, `raw`, `**`, recursive loops), so
+  `llama-server --jinja` would not start with it. `HU905` (low): a filter, test, method or function
+  the engine lacks (`escape`, `str.find`, `dict.update`), unless the template probes for it with
+  `is defined`. `HU906` (info): a `general.architecture` the pinned llama.cpp does not list; a
+  newer build may know it. Only constructs confirmed in that source are reported, so a build older
+  or newer than the pinned commit can differ. Ollama uses another template engine and is not
+  covered.
 
 ### Python API
 
@@ -313,6 +356,40 @@ is named in the message: an upstream that updated its template since is a differ
 A match means the template is the upstream's, not that the upstream is safe. A difference is a
 prompt for review, not proof of tampering: re-quantizers do fix template bugs.
 
+### Model card and license cross-check
+
+Compliance documents built from a wrong license or base model are wrong. holup compares what a
+file's metadata claims (`general.license`, `general.base_model.N.repo_url`, `general.name`) with
+the model card of the repository it is published in and with the card of its base model, both
+read from the Hub API.
+
+```
+holup scan hf://ORG/REPO                      # runs by itself for hf:// targets
+holup inspect model.gguf --online             # shows the cards next to the file's claims
+holup scan model.gguf --online                # a local file, base model from its metadata
+holup scan model.gguf --upstream hf://ORG/REPO   # name the base model yourself
+holup bom model.gguf --online                 # base model licenses in the BOM
+```
+
+- Rules `HU209` to `HU215` (category `metadata`): the GGUF license differs from its repository's
+  card (`HU209`), the card differs from the base model's (`HU210`), the GGUF differs from the base
+  model when there is no card license to compare (`HU211`), a permissive license is claimed for a
+  base model under a custom, non-commercial or copyleft license (`HU212`, medium), the base model
+  in the metadata is not the card's (`HU213`), the name shares no word with the repository
+  (`HU214`) and the GGUF states no license while its card or base does (`HU215`).
+- Licenses are compared after normalization: SPDX ids in any case, Hugging Face ids such as
+  `llama3.1` and `gemma`, and `other` together with its `license_name`. A custom license that is
+  not recognized is compatible with any other custom license, so `other` against `llama3.1` is
+  not a mismatch, while `other` against `apache-2.0` is.
+- Default scans of local files stay offline. The cross-check runs for `hf://` targets, and for
+  `--online` or `--upstream`. Each repository's card is fetched once per run. A card that cannot
+  be read produces no finding; `inspect --online` and the JSON report (`card_check`) say so.
+- `holup bom` with `--online` (or an `hf://` target) adds the base model's license to its
+  `pedigree.ancestors` entry when its card names one.
+
+A cross-check reads cards that anyone can edit, so a match is not proof of the real license. It
+finds files whose own claims disagree with what their publisher wrote next to them.
+
 ### Known-bad list
 
 `holup scan --known-bad FILE` flags files, chat templates and hidden byte regions whose SHA-256
@@ -434,6 +511,7 @@ files, directories, URLs, `hf://` and store targets.
 holup bom model.gguf --output bom.json
 holup bom hf://ORG/REPO/model-Q4_K_M.gguf     # header only, nothing downloaded
 holup bom ollama:// --hash                    # hash every blob in full
+holup bom model.gguf --format spdx            # the same facts as SPDX 3.0 with the AI profile
 ```
 
 - From the header: name (`general.name`, else the file name), version, supplier
@@ -457,6 +535,17 @@ holup bom ollama:// --hash                    # hash every blob in full
 - Every string from a file goes into the JSON as escaped data. Exit `0`, or `2` on errors (files
   that could be read are still described). The tests validate every BOM against the CycloneDX 1.6
   JSON schema.
+
+`--format spdx` writes an SPDX 3.0.1 JSON-LD document with the AI profile instead: an
+`ai_AIPackage` per file (`software_primaryPurpose` `model`) with the supplier and author as
+`Organization` and `Person` elements, the SHA-256 in `verifiedUsing`, the download location of a
+remote file, the repository and URLs as `externalRef`, and `general.license` as a
+`simplelicensing_LicenseExpression` (an SPDX id, else a `LicenseRef-`) linked by
+`hasDeclaredLicense`. Base models are `ai_AIPackage` elements linked by `descendantOf`, datasets
+are `dataset_DatasetPackage` elements linked by `trainedOn`. SPDX has no field for the
+quantization, tensor statistics, scan results, tags or publisher, so those are the same
+`holup:` properties as in the CycloneDX output, in an `extension_CdxPropertiesExtension`. The
+tests validate every document against the SPDX 3.0.1 JSON schema.
 
 A BOM is an inventory, not an assessment. The finding counts come from a header-only scan.
 
@@ -490,6 +579,66 @@ holup verify ollama://llama3.2:1b                             # against the blob
 
 A match proves the bytes are the ones the Hub lists now. It does not say the publisher's upload
 is safe, and the Hub hash is only as trustworthy as the Hub and your connection to it.
+
+### Verify a signature
+
+`holup verify-signature PATH [--signature FILE] (--public-key FILE | --certificate-chain FILE... |
+--identity ID --issuer URL)` checks an [OpenSSF model signing](https://github.com/sigstore/model-transparency)
+signature, the format the `model-signing` tool writes, and says who signed and what it covers. It
+is a separate command from `holup verify` because it answers a different question (who vouches for
+these bytes, not whether they equal a published hash) and takes a signer to trust instead of a hash.
+
+```
+holup verify-signature model.gguf --public-key publisher.pub
+holup verify-signature model-dir/ --certificate-chain ca.pem   # or --ca-roots for a public CA
+holup verify-signature model-dir/ --identity release@example.com --issuer https://accounts.google.com
+```
+
+- `PATH` is one GGUF file or a model directory. The signature is `NAME.sig` (the file name without
+  `.gguf`) or `model.sig` next to a file, or `model.sig` inside a directory, unless `--signature`
+  names another. A signature made for a directory covers exactly the files it lists, so checking
+  one file of such a model hashes the whole directory.
+- `--public-key` takes a PEM public key (the key signing is `model-signing sign key`).
+  `--certificate-chain` takes the PEM certificates to trust, checked against the signature's
+  certificate (`model-signing sign certificate`); `--ca-roots` trusts the public CA roots that
+  ship with `certifi` instead. `--identity` with `--issuer` verifies a keyless
+  Sigstore signature: the certificate must name that signer and issuer, and the signature must be
+  in the transparency log. Exactly one method is used per run.
+- Key and certificate checks are fully offline. Sigstore verification fetches the Sigstore trust
+  root over the network the first time (and when it expires); `--trust-config FILE` points at a
+  private instance's configuration instead, and `--staging` uses the staging instance.
+- Output is `valid`, `INVALID` (not made by the trusted signer, or altered), `MISMATCH` (the
+  signature is genuine but a file differs from what was signed) or `not covered`, then the
+  signer and each covered file with its digest. SHA-256, BLAKE2 and BLAKE3, whole-file and sharded
+  signatures are supported. `--format json` prints the same. Exit codes: `0` verified, `1` it does
+  not verify or does not match, `2` usage error, unreadable signature or missing extra.
+- Without the extra, the command says `pip install 'holup[signing]'` and exits `2`. The extra
+  installs `model-signing` (Sigstore authors) and the packages it needs; holup imports it only
+  when a signature is checked, and `holup scan` does not need it unless the policy asks for
+  verification.
+
+`holup scan` also looks for a signature next to each local GGUF file: `NAME.sig` (how IBM's Granite
+repositories name theirs) or `model.sig` (the name every `model-signing` example uses). With no policy it only reads the signature and reports it
+as not checked (`HU815`), because nothing says whom to trust. A policy names the signer:
+
+```toml
+[policy.signature]
+public-key = "keys/publisher.pub"   # or certificate-chain = ["ca.pem"], ca-roots = true,
+                                    # or identity + issuer (exactly one)
+require = true                      # a file with no signature is a violation (HU816)
+```
+
+Then a valid signature is `HU811` (info), a signature from anyone else or an altered one is
+`HU812` (critical), a file changed after signing is `HU813` (critical), and a file the signature
+does not list, or a signed directory whose other files changed or grew, is `HU814` (high). A
+signature file holup cannot read is `HU817`. A policy that asks for verification and no `signing`
+extra installed is an error (exit `2`), not a pass. Remote (`hf://`) and store targets are not
+checked, because the signature has to sit beside the file.
+
+A valid signature proves the bytes are what the signer signed. It does not say the signer is
+trustworthy or the model is safe. Few publishers sign: in a check of the most downloaded GGUF
+repositories of 14 popular Hugging Face accounts, only `ibm-granite` shipped signatures (see the
+roadmap), so most files will have none.
 
 ### Write a cleaned copy
 
@@ -674,6 +823,57 @@ expires = 2027-06-30           # optional ISO date, valid through that day
   one `HU609` finding per file naming the entry, and a note is printed on stderr.
 - `.holupignore` works exactly as before. `--no-policy` also skips suppressions.
 
+### Report formats
+
+`holup scan --format NAME` writes the same findings in the format a pipeline already reads.
+
+| Format | For | Notes |
+| --- | --- | --- |
+| `sarif` | GitHub code scanning | SARIF 2.1.0 |
+| `gitlab` | GitLab merge request widget and Security dashboard | GitLab SAST report, schema 15.2.5 |
+| `junit` | Jenkins, GitLab, CircleCI, Azure Pipelines test tabs | One `testsuite` per file |
+| `markdown` | Pull request comments and `$GITHUB_STEP_SUMMARY` | Verdict, a table of files and counts, then the findings |
+| `jsonl` | Log pipelines (Loki, Splunk, Elastic) | One JSON object per line |
+
+```
+holup scan models/ --format gitlab --output gl-sast-report.json
+holup scan models/ --format junit --output holup-junit.xml
+holup scan models/ --format markdown >> "$GITHUB_STEP_SUMMARY"
+holup scan models/ --format jsonl | your-log-shipper
+```
+
+- `gitlab`: GitLab SAST report 15.2.5, validated in the tests against the vendored schema. Each
+  vulnerability has an `id` (a UUIDv5 of the finding's baseline fingerprint) and a primary
+  identifier made from the same fingerprint, so GitLab tracks it across runs and moved byte
+  offsets do not make it new. `location.file` is the path as scanned, relative to the working
+  directory when it lies inside it. Severities map `info` to `Info`, `low` to `Low`, and so on.
+  Only new findings are listed (see below); the scan messages say how many were baselined or
+  suppressed. Add it to a job with `artifacts: reports: sast: gl-sast-report.json`.
+- `junit`: the Ant JUnit schema, validated in the tests against the vendored XSD. One
+  `testcase` per finding (`name` is the rule id and the location, `classname` is
+  `holup.CATEGORY`). A finding at or above the file's `--fail-on` limit (or the policy's) is a
+  `failure`; a lower one is a passing case with its text in `system-out`. A file with no
+  findings has one passing case. A target that could not be scanned is a suite with one
+  `error`. Times are `0`: holup does not time findings.
+- `markdown`: starts with `### holup scan` and a verdict line (`pass`, `fail` or `error`), then
+  a table of files and counts by severity, then each file's findings. Every string that came
+  from a model, a path or a policy is shown as an inline code span after control and invisible
+  characters are made visible, so Markdown, HTML, links, images, mentions and bare URLs in a
+  model file cannot render. At most 100 findings are listed. In GitHub Actions, set the action's
+  `step-summary: true` or write it yourself as above.
+- `jsonl`: one object per line with `type` `finding` (`state`, `file`, `rule_id`, `severity`,
+  `category`, `message`, `location`, `offset`, `fingerprint`, and `reason`, `owner`, `expires`
+  for a suppressed one), `fixed` (a baseline entry whose finding is gone) or `error` (a target
+  that could not be scanned). Newlines, U+2028 and control characters in a string are JSON
+  escapes, so one finding is always one line. A clean scan writes nothing.
+
+Baselines and `[[suppress]]` entries work in every format, and `--fail-on` and the exit codes
+are the same in every format. `gitlab` leaves baselined and suppressed findings out, because
+GitLab keeps its own state for a vulnerability. `junit` writes them as `skipped` cases
+(`baselined`, or `suppressed: REASON`), and `jsonl` as findings with `state` `baselined` or
+`suppressed`. `markdown` counts the baselined ones and lists the suppressed ones with their
+reason. `junit`, `markdown` and `jsonl` note findings that are fixed since the baseline.
+
 ### Ignore file
 
 `.holupignore` in the working directory is read automatically, or pass `--ignore-file`.
@@ -709,6 +909,7 @@ repos:
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
     policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present
     baseline: holup-baseline.json   # optional, fail only on findings not in the baseline
+    step-summary: true        # optional, also write a Markdown summary to the job summary
 ```
 
 Leave `fail-on` unset to use the policy's `fail-on`; a value there overrides the policy.

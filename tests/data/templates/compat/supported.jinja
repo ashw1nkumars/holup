@@ -1,0 +1,32 @@
+{#- Everything here is accepted by llama.cpp's template engine (common/jinja). -#}
+{%- set ns = namespace(last='', n=0) -%}
+{%- macro render(m, sep='\n') -%}
+  {{- m['role'] | upper ~ ': ' ~ (m['content'] | trim) ~ sep -}}
+{%- endmacro -%}
+{%- if messages[0]['role'] == 'system' -%}
+  {%- set system = messages[0]['content'] | trim -%}
+  {%- set rest = messages[1:] -%}
+{%- else -%}
+  {%- set system = none -%}
+  {%- set rest = messages -%}
+{%- endif -%}
+{%- for m in rest if m['role'] != 'tool' -%}
+  {%- if loop.first and system is not none -%}{{ system }}{{ '\n' }}{%- endif -%}
+  {%- if loop.changed(m['role']) -%}{%- set ns.n = ns.n + 1 -%}{%- endif -%}
+  {%- if m['content'] is string and m['content'].startswith('x') -%}{%- continue -%}{%- endif -%}
+  {%- if ns.n > 99 // 2 % 7 -%}{%- break -%}{%- endif -%}
+  {{- render(m) -}}
+  {%- set ns.last = m['content'].split('</think>')[-1].strip() | replace('a', 'b') -%}
+{%- endfor -%}
+{%- for tool in tools | default([]) | selectattr('type', 'equalto', 'function') | list -%}
+  {{- tool['function'] | tojson(indent=2) -}}
+  {%- for k, v in tool['function'].items() -%}{{ k }}{{ v | string | length }}{%- endfor -%}
+{%- endfor -%}
+{%- call render(rest[0]) -%}{%- endcall -%}
+{%- filter upper -%}{{ strftime_now('%Y') if strftime_now is defined else '' }}{%- endfilter -%}
+{%- if add_generation_prompt and enable_thinking is defined and not enable_thinking -%}
+  {{ 'x'.join(['a', 'b']) if false else (range(3) | list | join(',')) }}
+{%- endif -%}
+{%- if m is mapping and m.get('x') is none or tools is iterable or 3 is odd or 4 is divisibleby 2 -%}
+  {{ raise_exception('no') if false }}
+{%- endif -%}
