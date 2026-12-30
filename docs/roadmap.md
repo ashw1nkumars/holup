@@ -2,8 +2,9 @@
 
 Twenty-five features that would make holup the tool people reach for before they load, ship or
 host a GGUF model, ranked. The top ten shipped in 0.2.0 (pull requests #15 to #26). A market check
-at the end of December 2026 re-ranked the rest, and the five it put first are built as well (#32
-to #36). The remaining ten are recorded here so the reasoning is not lost.
+at the end of December 2026 re-ranked the rest, and the five it put first shipped in 0.3.0 (#32 to
+#36). Ranks 16 to 20 are built too (#40 to #44). The remaining five are recorded here so the
+reasoning is not lost.
 
 The first ranking was written from what was known at the time. The market check below replaced it
 from rank 11 on. Its sources are listed; some are secondary reports that were not independently
@@ -100,9 +101,9 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 13 | Remediation (`holup sanitize`) | Workflow | High | Medium | M | Done, #33 |
 | 14 | Template fingerprints and known-bad list | Supply chain | Medium | High | M | Done, #35 |
 | 15 | Baselines and annotated suppressions | Workflow | Medium | Medium | S | Done, #32 |
-| 16 | Runtime compatibility and parser-CVE warnings | Detection | Medium | High | M | Later |
-| 17 | Signature verification | Supply chain | Medium | Medium | L | Later |
-| 18 | More report formats, SPDX 3 AI included | Workflow | Medium | Low | S | Done |
+| 16 | Runtime compatibility and parser-CVE warnings | Detection | Medium | High | M | Done, #41 |
+| 17 | Signature verification | Supply chain | Medium | Medium | L | Done, #42 |
+| 18 | More report formats, SPDX 3 AI included | Workflow | Medium | Low | S | Done, #40 |
 | 19 | Adapters and projectors | Detection | Medium | Medium | M | Done, #44 |
 | 20 | Model card and license cross-check | Supply chain | Medium | Medium | M | Done, #43 |
 | 21 | Hub watch | Reach | Medium | Medium | M | Later |
@@ -190,16 +191,16 @@ Linux and Windows (#29).
     evidence was found that GGUF publishers sign. A check of the top GGUF repositories of 14 popular
     Hugging Face accounts in December 2026 found one that does: `ibm-granite` ships a `.sig` per GGUF
     file (a certificate signature) or a `model.sig` for the repository (a Sigstore signature from
-    `Granite-sign@ibm.com`), and the other 13 ship none. Built (rules HU811 to HU817): `holup
+    `Granite-sign@ibm.com`), and the other 13 ship none. Built in #42 (rules HU811 to HU817): `holup
     verify-signature`, a scan check for `NAME.sig` and `model.sig`, and a `[policy.signature]` table.
 18. **More report formats.** GitLab SAST, JUnit XML, a Markdown summary for pull requests, JSON
-    Lines, and an SPDX 3 AI-profile document next to the CycloneDX ML-BOM.
+    Lines, and an SPDX 3 AI-profile document next to the CycloneDX ML-BOM. Built in #40.
 19. **Adapters and projectors.** First-class support for LoRA adapter GGUFs (checked against the
-    base architecture they target) and multimodal projector files. `guard` already finds them on
-    the command line.
+    base architecture they target) and multimodal projector files, alone and paired with their
+    base model on the scan or guard command line. Built in #44 (rules HU311 to HU325).
 20. **Model card and license cross-check.** Compare what the GGUF metadata claims (license, base
     model, name) with the upstream model card and flag mismatches, which matter for compliance
-    documentation.
+    documentation. Built in #43 (rules HU209 to HU215).
 21. **Hub watch.** Re-scan a list of repositories or a whole organization when new commits land,
     and report through SARIF, a webhook or an issue. Reported attacks swapped clean templates for
     poisoned ones after upload, which is what a watch catches.
