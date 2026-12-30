@@ -1,11 +1,13 @@
 # Roadmap
 
 Twenty-five features that would make holup the tool people reach for before they load, ship or
-host a GGUF model, ranked. The top ten are built (pull requests #15 to #26); the rest are
-recorded here so the reasoning is not lost.
+host a GGUF model, ranked. The top ten shipped in 0.2.0 (pull requests #15 to #26). A market check
+at the end of December 2026 re-ranked the rest, and the five it put first are built as well (#32
+to #36). The remaining ten are recorded here so the reasoning is not lost.
 
-Written in December 2026 from what was known about the field at the time; it was not checked
-against a fresh market survey. Revisit the ranking before starting anything below the top ten.
+The first ranking was written from what was known at the time. The market check below replaced it
+from rank 11 on. Its sources are listed; some are secondary reports that were not independently
+verified, so treat the threat details as reported, not confirmed.
 
 ## Who it is for
 
@@ -25,6 +27,52 @@ models but do not inspect GGUF structure or chat templates. GGUF has its own ris
 memory-safety bugs driven by malformed headers, and chat templates that can inject text into
 every prompt. That is the gap holup fills, offline and without executing anything, and the list
 below widens it.
+
+## Market check (December 2026)
+
+What other tools do, as far as their public documentation shows:
+
+| Tool | What it checks | GGUF |
+| --- | --- | --- |
+| gguf-radar | Bytes after the last tensor, template poisoning patterns, template comparison with upstream, a sanitize command | Yes, its focus |
+| promptfoo ModelAudit | GGUF header and tensor-table checks, embedded archives, Jinja template injection, CycloneDX output | Yes |
+| JFrog (also behind Hugging Face's scanner) | Code execution on load for many formats | Listed, details not published |
+| Hugging Face ClamAV scan | Generic malware signatures on each commit | Files under 2 GB only |
+| ModelScan, picklescan, fickling | Pickle-family formats | No GGUF support found |
+| OpenSSF model signing | Signs and verifies file hashes | Format-agnostic |
+| gguf-parser-go | Memory estimates and model type | Reads GGUF, not a scanner |
+
+What changed the ranking:
+
+- A report from November 2026 describes malicious GGUF files on Hugging Face that hid a Windows
+  executable after the last tensor, where runtimes never read, paired with a chat template telling
+  the user or an agent to run a command that extracts it. Payload carving moved from rank 20 to
+  11, and template rules for agent-directed commands were added.
+- Research on trigger-conditioned instructions in chat templates (arXiv 2602.04653 and
+  2602.05401) and a public proof of concept that claims to evade another scanner's template check argued
+  for hardening the template rules against string assembly tricks, with an evasion test set.
+- gguf-radar already offers template comparison and sanitizing, so those are no longer rare.
+  Sanitize stayed high because a finding without a fix is half a feature.
+- GGUF parsers in llama.cpp and Ollama keep getting CVEs, which makes a runtime-version warning
+  in `guard` worth adding to runtime compatibility.
+
+What no tool in the list was found to do: template dataflow analysis, header-only remote scans
+with range requests, `diff`, consistency and tokenizer rules, local model stores with digest
+checks, a pre-load guard, a policy file, and in-browser scanning.
+
+Sources (read December 2026):
+
+- https://github.com/Root0ne/gguf-radar
+- https://www.promptfoo.dev/docs/model-audit/scanners/
+- https://docs.jfrog.com/security/docs/detect-malicious-ai-models
+- https://huggingface.co/docs/hub/security-malware
+- https://github.com/sigstore/model-transparency
+- https://github.com/gpustack/gguf-parser-go
+- https://letsdatascience.com/news/scan-finds-five-malicious-gguf-models-on-hugging-face-d8fb12c9
+- https://www.splunk.com/en_us/blog/security/gguf-llm-security-inference-time-poisoning-templates.html
+- https://arxiv.org/abs/2602.04653
+- https://arxiv.org/abs/2602.05401
+- https://nvd.nist.gov/vuln/detail/CVE-2025-53630
 
 ## How the ranking works
 
@@ -47,25 +95,30 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 8 | Local model stores | Reach | High | High | M | Done, #20 |
 | 9 | Pre-load guard and Python API | Reach | Medium | High | S | Done, #23 |
 | 10 | Template dataflow analysis | Detection | Medium | High | M | Done, #19 |
-| 11 | Signature verification | Supply chain | High | Medium | L | Later |
-| 12 | Deep weight checks | Detection | Medium | High | L | Later |
-| 13 | Template fingerprints | Supply chain | Medium | High | M | Later |
-| 14 | Remediation (`holup sanitize`) | Workflow | Medium | High | M | Later |
-| 15 | Baselines and annotated suppressions | Workflow | Medium | Medium | S | Later |
-| 16 | Runtime compatibility | Detection | Medium | High | M | Later |
-| 17 | Model card and license cross-check | Supply chain | Medium | Medium | M | Later |
-| 18 | Lineage report | Supply chain | Medium | Medium | M | Later |
+| 11 | Embedded payload carving | Detection | High | High | M | Done, #34 |
+| 12 | Agent-command template rules and evasion set | Detection | High | High | M | Done, #36 |
+| 13 | Remediation (`holup sanitize`) | Workflow | High | Medium | M | Done, #33 |
+| 14 | Template fingerprints and known-bad list | Supply chain | Medium | High | M | Done, #35 |
+| 15 | Baselines and annotated suppressions | Workflow | Medium | Medium | S | Done, #32 |
+| 16 | Runtime compatibility and parser-CVE warnings | Detection | Medium | High | M | Later |
+| 17 | Signature verification | Supply chain | Medium | Medium | L | Later |
+| 18 | More report formats, SPDX 3 AI included | Workflow | Medium | Low | S | Later |
 | 19 | Adapters and projectors | Detection | Medium | Medium | M | Later |
-| 20 | Embedded payload carving | Detection | Medium | Medium | M | Later |
-| 21 | More report formats | Workflow | Medium | Low | S | Later |
-| 22 | Hub watch | Reach | Medium | Medium | M | Later |
-| 23 | Safetensors headers | Detection | Medium | Medium | L | Later |
-| 24 | Known-bad intelligence | Supply chain | Medium | Medium | L | Later |
+| 20 | Model card and license cross-check | Supply chain | Medium | Medium | M | Later |
+| 21 | Hub watch | Reach | Medium | Medium | M | Later |
+| 22 | Deep weight checks | Detection | Medium | High | L | Later |
+| 23 | Lineage report | Supply chain | Medium | Medium | M | Later |
+| 24 | Safetensors headers | Detection | Low | Low | L | Later |
 | 25 | Server mode | Workflow | Low | Low | M | Later |
 
 Alongside the top ten, two pieces of quality work: a scan of the most-downloaded GGUF models on
 Hugging Face with every finding triaged (#24), and the false-positive fixes that triage calls for
 (#25). A rule that fires on popular, legitimate models trains people to ignore it.
+
+Testing against real installs after 0.2.0 found and fixed more: the Hugging Face cache layout that
+huggingface_hub 2.x writes and the one recent llama.cpp writes (#31), tokens saved by
+`hf auth login` and the Hub's reasons for 401 and 403 (#30), and Windows support, now in CI on
+Linux, macOS and Windows (#29).
 
 ## Details
 
@@ -107,40 +160,51 @@ Hugging Face with every finding triaged (#24), and the false-positive fixes that
 10. **Template dataflow analysis.** Follow message content through `set`, namespaces and macros so
     a trigger check assembled indirectly is still found. Closes the evasion gap the README admits
     to, and leans on the corpus to keep false positives down.
-11. **Signature verification.** Verify OpenSSF model-signing signatures and show who signed a
-    file. As an optional extra, so the core keeps a single dependency.
-12. **Deep weight checks.** Opt in to reading tensor data to find NaN or infinite values, all-zero
-    tensors and broken quantization scales. Catches broken quants, which are common, and crude
-    tampering.
-13. **Template fingerprints.** Recognize official template families and versions offline, so
-    provenance has an answer even without network access.
-14. **Remediation.** `holup sanitize` writes a cleaned copy: unclaimed trailing bytes removed,
-    invisible characters stripped from metadata, the upstream chat template restored. The original
-    is never modified.
+11. **Embedded payload carving.** Identify what the bytes no tensor claims actually are
+    (executables, archives, compressed streams, scripts, pickles, base64 of any of these, or
+    unexplained high-entropy data), with offset, size, entropy and SHA-256. Remote scans fetch the
+    unclaimed tail with a bounded range request, and `holup carve` writes each region to an inert
+    file for analysis. Built in #34 (rules HU701 to HU706).
+12. **Agent-command template rules and evasion set.** Flag template text that tells a user or an
+    agent to download and run code, read bytes out of the model file, open a reverse shell, or
+    leak the conversation through a URL, after folding string assembly (concatenation, joins,
+    filters, macros, escapes, encodings). An evasion set of 77 templates documents what is caught
+    and the four known gaps. Built in #36 (rules HU115 to HU119).
+13. **Remediation.** `holup sanitize` writes a cleaned copy: unclaimed trailing bytes removed,
+    invisible characters stripped from metadata and templates, optionally gaps closed and the
+    upstream chat template restored. The original is never modified and tensor data is copied
+    byte for byte. Built in #33.
+14. **Template fingerprints and known-bad list.** Recognize official template families and
+    versions offline from a database built from official repositories, so provenance works
+    without network access, and match file, template and region hashes against a known-bad list
+    the user supplies. No real indicators ship until they are verified. Built in #35 (rules HU801
+    to HU803).
 15. **Baselines and annotated suppressions.** Fail only on new findings against a baseline, and
-    give each suppression a reason, an owner and an expiry date.
-16. **Runtime compatibility.** Flag template features that llama.cpp's template engine or Ollama
-    do not support, and architectures a given runtime cannot load, so a file that will render
-    differently or fail at load time is caught early.
-17. **Model card and license cross-check.** Compare what the GGUF metadata claims (license, base
+    give each suppression a reason, an owner and an expiry date. Built in #32 (rule HU609).
+16. **Runtime compatibility and parser-CVE warnings.** Flag template features that llama.cpp's
+    template engine or Ollama do not support, and architectures a given runtime cannot load. Have
+    `guard` warn when the installed llama.cpp or Ollama version has a known GGUF parser CVE, from a
+    table checked against NVD.
+17. **Signature verification.** Verify OpenSSF model-signing signatures and show who signed a
+    file. As an optional extra, so the core keeps a single dependency. Lower than before because no
+    evidence was found that GGUF publishers sign today.
+18. **More report formats.** GitLab SAST, JUnit XML, a Markdown summary for pull requests, JSON
+    Lines, and an SPDX 3 AI-profile document next to the CycloneDX ML-BOM.
+19. **Adapters and projectors.** First-class support for LoRA adapter GGUFs (checked against the
+    base architecture they target) and multimodal projector files. `guard` already finds them on
+    the command line.
+20. **Model card and license cross-check.** Compare what the GGUF metadata claims (license, base
     model, name) with the upstream model card and flag mismatches, which matter for compliance
     documentation.
-18. **Lineage report.** Walk the base-model chain from a quant back through fine-tunes to the
+21. **Hub watch.** Re-scan a list of repositories or a whole organization when new commits land,
+    and report through SARIF, a webhook or an issue. Reported attacks swapped clean templates for
+    poisoned ones after upload, which is what a watch catches.
+22. **Deep weight checks.** Opt in to reading tensor data to find NaN or infinite values, all-zero
+    tensors and broken quantization scales. Catches broken quants and crude tampering.
+23. **Lineage report.** Walk the base-model chain from a quant back through fine-tunes to the
     original release, with licenses at each step.
-19. **Adapters and projectors.** First-class support for LoRA adapter GGUFs (checked against the
-    base architecture they target) and multimodal projector files.
-20. **Embedded payload carving.** Identify blobs hidden in metadata or in unclaimed bytes
-    (archive, executable, pickle, script), report type and entropy, and optionally extract them
-    for analysis without running them.
-21. **More report formats.** GitLab SAST, JUnit XML, a Markdown summary for pull requests and JSON
-    Lines, next to the existing text, JSON and SARIF.
-22. **Hub watch.** Re-scan a list of repositories or a whole organization when new commits land,
-    and report through SARIF, a webhook or an issue. For teams that mirror models.
-23. **Safetensors headers.** Apply the same structural discipline to safetensors: header size,
-    dtype and shape against offsets, overlaps and metadata strings. Widens holup beyond GGUF
-    without executing anything.
-24. **Known-bad intelligence.** A curated feed of hashes and template fingerprints of malicious or
-    retracted files, checked offline.
+24. **Safetensors headers.** Apply the same structural discipline to safetensors. Other scanners
+    already cover safetensors, so this would widen holup more than it would add.
 25. **Server mode.** `holup serve` exposes scanning over HTTP for registries and upload pipelines,
     packaged as a container image.
 
