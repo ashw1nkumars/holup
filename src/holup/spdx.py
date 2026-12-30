@@ -26,6 +26,8 @@ from holup.bom import (
     _url,
     bom_ref,
 )
+from holup.cardcheck import base_card
+from holup.cards import Card
 from holup.engine import ScanResult
 from holup.licenses import spdx_id
 
@@ -124,6 +126,26 @@ def _add_license(graph: _Graph, package: str, result: ScanResult) -> list[dict[s
     return [_external_ref("license", link, "general.license.link")] if link else []
 
 
+def _add_card_license(graph: _Graph, package: str, card: Card, name: str) -> None:
+    """The base model's license from its model card: an SPDX id, or a named LicenseRef."""
+    value = card.licenses[0]
+    known = spdx_id(value)
+    label = card.license_name if value.lower() == "other" and card.license_name else value
+    ref = f"LicenseRef-{_slug(label)}"
+    element: dict[str, object] = {
+        "type": "simplelicensing_LicenseExpression",
+        "spdxId": f"{package}/license",
+        "simplelicensing_licenseExpression": known or ref,
+    }
+    if not known:
+        element["name"] = label
+        if card.license_link:
+            element["simplelicensing_customIdToUri"] = [
+                {"type": "DictionaryEntry", "key": ref, "value": card.license_link}
+            ]
+    graph.relationship(name, "hasDeclaredLicense", package, [graph.add(element)])
+
+
 def _base_models(graph: _Graph, package: str, result: ScanResult) -> None:
     ids: list[str] = []
     for n, base in _indexed(result.gguf, "base_model").items():
@@ -149,7 +171,12 @@ def _base_models(graph: _Graph, package: str, result: ScanResult) -> None:
         ]
         if refs:
             element["externalRef"] = refs
-        ids.append(graph.add(element))
+        base_id = graph.add(element)
+        ids.append(base_id)
+        card = base_card(result.card_check, n)
+        if card is not None:
+            short = package.rsplit("/", 1)[-1]
+            _add_card_license(graph, base_id, card, f"{short}/base-{n}-license-rel")
     if ids:
         short = package.rsplit("/", 1)[-1]
         graph.relationship(f"{short}/base-models", "descendantOf", package, ids)

@@ -16,6 +16,7 @@ from urllib.parse import SplitResult, quote, unquote, urlsplit
 
 from holup import __version__
 from holup import fingerprints as fp
+from holup.cards import CardCache
 from holup.findings import Finding
 from holup.fingerprints import Database, Entry, Identity, identify, identity_dict, load_database
 from holup.gguf import GGUFFile
@@ -24,7 +25,6 @@ from holup.remote import (
     RemoteError,
     RemoteOptions,
     fetch_bytes,
-    fetch_json,
     hf_resolve_url,
     parse_hf,
 )
@@ -322,18 +322,13 @@ def _metadata_upstreams(gguf: GGUFFile, endpoint: str) -> tuple[list[Upstream], 
     return found, notes
 
 
-def _card_upstreams(repo: HfTarget, options: RemoteOptions) -> tuple[list[Upstream], list[str]]:
-    url = f"{options.endpoint}/api/models/{quote(repo.org, safe='')}/{quote(repo.repo, safe='')}"
-    try:
-        document = fetch_json(url, options)
-    except OSError as exc:
-        return [], [
-            f"could not read the model card of {repo.display()}: {printable(str(exc), 120)}"
-        ]
-    card = document.get("cardData") if isinstance(document, dict) else None
-    value = card.get("base_model") if isinstance(card, dict) else None
-    items = value if isinstance(value, list) else [value]
-    found = [u for u in (_repo_id(item, "card") for item in items[:MAX_UPSTREAMS]) if u]
+def _card_upstreams(
+    repo: HfTarget, options: RemoteOptions, cards: CardCache
+) -> tuple[list[Upstream], list[str]]:
+    card, reason = cards.get(repo, options)
+    if card is None:
+        return [], [f"could not read the model card of {repo.display()}: {reason}"]
+    found = [u for u in (_repo_id(item, "card") for item in card.base_models) if u]
     return found, []
 
 
@@ -343,6 +338,7 @@ def find_upstreams(
     *,
     explicit: HfTarget | None = None,
     repo: HfTarget | None = None,
+    cards: CardCache | None = None,
 ) -> tuple[list[Upstream], list[str]]:
     """Upstream repositories, de-duplicated, and notes about anything ignored.
 
@@ -353,7 +349,7 @@ def find_upstreams(
         return [Upstream(explicit, "explicit")], []
     found, notes = _metadata_upstreams(gguf, options.endpoint)
     if repo is not None:
-        card, card_notes = _card_upstreams(repo, options)
+        card, card_notes = _card_upstreams(repo, options, cards or CardCache())
         found += card
         notes += card_notes
     unique: dict[tuple[str, str, str], Upstream] = {}
@@ -574,11 +570,14 @@ def check_provenance(
     path: str = "",
     explicit: HfTarget | None = None,
     repo: HfTarget | None = None,
+    cards: CardCache | None = None,
 ) -> ProvenanceReport:
     """Compare the GGUF's chat templates with those of its upstream repositories (network)."""
     report = ProvenanceReport(path or gguf.path or "")
     report.ours = our_templates(gguf)
-    upstreams, report.notes = find_upstreams(gguf, options, explicit=explicit, repo=repo)
+    upstreams, report.notes = find_upstreams(
+        gguf, options, explicit=explicit, repo=repo, cards=cards
+    )
     report.upstreams = upstreams
     if not report.ours:
         return report

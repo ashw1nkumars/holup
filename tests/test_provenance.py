@@ -439,10 +439,8 @@ def test_default_scan_never_touches_the_network(server, work, capsys) -> None:
     server.cards["quant/M-GGUF"] = json.dumps({"cardData": {"base_model": "Qwen/Base"}}).encode()
     code, out, _ = run(capsys, "scan", "hf://quant/M-GGUF/m.gguf")
     assert code == 0 and "HU113" not in out
-    assert not server.hits_for("/api/models/quant/M-GGUF") or all(
-        "/revision/" in h.path for h in server.hits_for("/api/models/quant/M-GGUF")
-    )
-    assert not server.hits_for("/Qwen/Base") and not server.hits_for("/api/models/Qwen")
+    # An hf:// scan reads the model cards (the license cross-check) but no upstream template.
+    assert not server.hits_for("/Qwen/Base")
 
 
 def test_upstream_flag_implies_online(server, work, capsys) -> None:

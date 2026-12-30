@@ -34,6 +34,17 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   base models, datasets, license, hashes, supplier) next to the CycloneDX output, validated in
   the tests against the vendored SPDX 3.0.1 JSON schema (`tests/data/spdx3`).
 - The GitHub Action takes `step-summary: true` to write the Markdown summary to the job summary.
+- Model card and license cross-check. For `hf://` targets, and for local files with `--online` or
+  `--upstream`, holup reads the model card of the repository and of the base model from the Hub
+  API (once per repository per run) and compares the license, base model and name with the GGUF
+  metadata. Licenses are normalized first: SPDX ids, Hugging Face ids such as `llama3.1` and
+  `gemma`, and `other` with its `license_name`. New rules in the `metadata` category: `HU209` to
+  `HU215`, with `HU212` (a permissive license claimed for a base model under a custom,
+  non-commercial or copyleft license) at medium. Default scans of local files stay offline.
+- `holup inspect --online` shows the cross-check, the JSON report has a `card_check` object per
+  file, and `holup bom --online` (or an `hf://` target) puts the base model's license on its
+  `pedigree.ancestors` entry.
+- `scripts/corpus.py` runs the cross-check on every scanned repository.
 
 ## 0.3.0
 
