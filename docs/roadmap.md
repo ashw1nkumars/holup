@@ -211,7 +211,7 @@ Linux and Windows (#29).
 24. **Safetensors headers.** Apply the same structural discipline to safetensors. Other scanners
     already cover safetensors, so this would widen holup more than it would add.
 25. **Server mode.** `holup serve` exposes scanning over HTTP for registries and upload pipelines,
-    packaged as a container image.
+    packaged as a container image. Built: `holup serve` and a `Dockerfile` (no image is published).
 
 ## Not planned
 
