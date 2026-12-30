@@ -19,6 +19,7 @@ from holup.knownbad import KnownBad
 from holup.pipeline import (
     Outcome,
     ScanSettings,
+    check_signing_ready,
     fails,
     parse_upstream,
     resolve_ignore,
@@ -208,6 +209,7 @@ def check(
     if not targets:
         raise ValueError("give at least one target")
     policy = resolve_policy(policy)
+    check_signing_ready(policy)
     settings = ScanSettings(
         options=RemoteOptions.from_env(max_remote_bytes, timeout, max_tail_bytes=max_tail_bytes),
         limits=Limits(

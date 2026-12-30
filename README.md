@@ -37,6 +37,9 @@ or `pipx install holup`, or `pip install holup`.
 To get unreleased `main`, install from git: `uv tool install git+https://github.com/ashw1nkumars/holup`.
 From a checkout: `uv sync` then `uv run holup ...`.
 
+Signature verification is an optional extra, `pip install 'holup[signing]'` (see
+[Verify a signature](#verify-a-signature)). Without it everything else works unchanged.
+
 ## Use
 
 ```
@@ -53,6 +56,7 @@ holup carve model.gguf --output carved/       # write hidden executables or arch
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup verify-signature model.gguf --public-key key.pub   # check an OpenSSF model signing signature
 holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
 holup baseline create . --output holup-baseline.json   # then `scan --baseline` fails only on new findings
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
@@ -530,6 +534,66 @@ holup verify ollama://llama3.2:1b                             # against the blob
 
 A match proves the bytes are the ones the Hub lists now. It does not say the publisher's upload
 is safe, and the Hub hash is only as trustworthy as the Hub and your connection to it.
+
+### Verify a signature
+
+`holup verify-signature PATH [--signature FILE] (--public-key FILE | --certificate-chain FILE... |
+--identity ID --issuer URL)` checks an [OpenSSF model signing](https://github.com/sigstore/model-transparency)
+signature, the format the `model-signing` tool writes, and says who signed and what it covers. It
+is a separate command from `holup verify` because it answers a different question (who vouches for
+these bytes, not whether they equal a published hash) and takes a signer to trust instead of a hash.
+
+```
+holup verify-signature model.gguf --public-key publisher.pub
+holup verify-signature model-dir/ --certificate-chain ca.pem   # or --ca-roots for a public CA
+holup verify-signature model-dir/ --identity release@example.com --issuer https://accounts.google.com
+```
+
+- `PATH` is one GGUF file or a model directory. The signature is `NAME.sig` (the file name without
+  `.gguf`) or `model.sig` next to a file, or `model.sig` inside a directory, unless `--signature`
+  names another. A signature made for a directory covers exactly the files it lists, so checking
+  one file of such a model hashes the whole directory.
+- `--public-key` takes a PEM public key (the key signing is `model-signing sign key`).
+  `--certificate-chain` takes the PEM certificates to trust, checked against the signature's
+  certificate (`model-signing sign certificate`); `--ca-roots` trusts the public CA roots that
+  ship with `certifi` instead. `--identity` with `--issuer` verifies a keyless
+  Sigstore signature: the certificate must name that signer and issuer, and the signature must be
+  in the transparency log. Exactly one method is used per run.
+- Key and certificate checks are fully offline. Sigstore verification fetches the Sigstore trust
+  root over the network the first time (and when it expires); `--trust-config FILE` points at a
+  private instance's configuration instead, and `--staging` uses the staging instance.
+- Output is `valid`, `INVALID` (not made by the trusted signer, or altered), `MISMATCH` (the
+  signature is genuine but a file differs from what was signed) or `not covered`, then the
+  signer and each covered file with its digest. SHA-256, BLAKE2 and BLAKE3, whole-file and sharded
+  signatures are supported. `--format json` prints the same. Exit codes: `0` verified, `1` it does
+  not verify or does not match, `2` usage error, unreadable signature or missing extra.
+- Without the extra, the command says `pip install 'holup[signing]'` and exits `2`. The extra
+  installs `model-signing` (Sigstore authors) and the packages it needs; holup imports it only
+  when a signature is checked, and `holup scan` does not need it unless the policy asks for
+  verification.
+
+`holup scan` also looks for a signature next to each local GGUF file: `NAME.sig` (how IBM's Granite
+repositories name theirs) or `model.sig` (the name every `model-signing` example uses). With no policy it only reads the signature and reports it
+as not checked (`HU815`), because nothing says whom to trust. A policy names the signer:
+
+```toml
+[policy.signature]
+public-key = "keys/publisher.pub"   # or certificate-chain = ["ca.pem"], ca-roots = true,
+                                    # or identity + issuer (exactly one)
+require = true                      # a file with no signature is a violation (HU816)
+```
+
+Then a valid signature is `HU811` (info), a signature from anyone else or an altered one is
+`HU812` (critical), a file changed after signing is `HU813` (critical), and a file the signature
+does not list, or a signed directory whose other files changed or grew, is `HU814` (high). A
+signature file holup cannot read is `HU817`. A policy that asks for verification and no `signing`
+extra installed is an error (exit `2`), not a pass. Remote (`hf://`) and store targets are not
+checked, because the signature has to sit beside the file.
+
+A valid signature proves the bytes are what the signer signed. It does not say the signer is
+trustworthy or the model is safe. Few publishers sign: in a check of the most downloaded GGUF
+repositories of 14 popular Hugging Face accounts, only `ibm-granite` shipped signatures (see the
+roadmap), so most files will have none.
 
 ### Write a cleaned copy
 

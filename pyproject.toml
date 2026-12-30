@@ -23,6 +23,14 @@ dependencies = [
     "jinja2>=3.1.6",
 ]
 
+[project.optional-dependencies]
+signing = [
+    "model-signing>=1.1.1,<2",
+    # model-signing 1.1.1 imports these two without declaring them.
+    "certifi",
+    "pyopenssl",
+]
+
 [project.urls]
 Homepage = "https://ashw1nkumars.github.io/holup/"
 Source = "https://github.com/ashw1nkumars/holup"
@@ -35,6 +43,7 @@ holup = "holup.cli:main"
 
 [dependency-groups]
 dev = [
+    "holup[signing]",
     "jsonschema>=4.18",
     "pytest>=8",
     "pyyaml>=6.0.5",

@@ -504,6 +504,55 @@
     "rationale": "A byte region the GGUF structure does not account for (after the last tensor, between tensors or before the first) has a SHA-256 that is on the known-bad list. Such regions can hide an executable or an archive that a GGUF loader ignores. Regions are read from the file, over a range request for remote files, up to a size limit."
   },
   {
+    "id": "HU811",
+    "severity": "info",
+    "category": "signature",
+    "title": "File matches a valid signature",
+    "rationale": "The signature file next to this model verified against the key, certificate or Sigstore identity the policy names, and its digest for this file matches the bytes on disk. The finding says who signed and what else the signature covers. It proves the file is what that signer signed; it does not say the signer is trustworthy or that the model is safe."
+  },
+  {
+    "id": "HU812",
+    "severity": "critical",
+    "category": "signature",
+    "title": "Signature does not verify",
+    "rationale": "A signature sits next to the model, but it was not made by the key, certificate chain or Sigstore identity the policy trusts, or it has been altered. Either the file was signed by someone else, or it was changed after signing. Do not treat the model as signed."
+  },
+  {
+    "id": "HU813",
+    "severity": "critical",
+    "category": "signature",
+    "title": "File differs from what was signed",
+    "rationale": "The signature is genuine, but the SHA-256 (or other digest it records) of this file is not the one that was signed. The file was modified after signing, replaced, or truncated in transfer. This is the case signing exists to catch."
+  },
+  {
+    "id": "HU814",
+    "severity": "high",
+    "category": "signature",
+    "title": "Signature does not match the signed model as a whole",
+    "rationale": "The signature does not list this file, or it covers a directory and other files in it were changed, removed or added. A signature over a directory vouches for the exact set of files it listed; a model assembled from a different set is not what was signed."
+  },
+  {
+    "id": "HU815",
+    "severity": "low",
+    "category": "signature",
+    "title": "Signature present but not checked",
+    "rationale": "A model-signing signature is next to the file, but holup was given no key, certificate or Sigstore identity to check it against, so nothing vouches for what it claims. Name the signer in the policy (`[policy.signature]`) or run `holup verify-signature`."
+  },
+  {
+    "id": "HU816",
+    "severity": "high",
+    "category": "signature",
+    "title": "Required signature is missing",
+    "rationale": "The policy requires a signature (`signature.require`) and there is no `NAME.sig` or `model.sig` next to this file. A file without a signature cannot be tied to a publisher."
+  },
+  {
+    "id": "HU817",
+    "severity": "medium",
+    "category": "signature",
+    "title": "Signature file cannot be read",
+    "rationale": "A signature file (`NAME.sig` or `model.sig`) is next to the model but it is not a model-signing signature holup can read (not a Sigstore bundle, an unsupported predicate version, or damaged). It was ignored, so the model is effectively unsigned."
+  },
+  {
     "id": "HU501",
     "severity": "high",
     "category": "store",
