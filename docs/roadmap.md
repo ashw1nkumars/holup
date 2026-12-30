@@ -107,7 +107,7 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 19 | Adapters and projectors | Detection | Medium | Medium | M | Done, #44 |
 | 20 | Model card and license cross-check | Supply chain | Medium | Medium | M | Done, #43 |
 | 21 | Hub watch | Reach | Medium | Medium | M | Later |
-| 22 | Deep weight checks | Detection | Medium | High | L | Later |
+| 22 | Deep weight checks | Detection | Medium | High | L | Done |
 | 23 | Lineage report | Supply chain | Medium | Medium | M | Later |
 | 24 | Safetensors headers | Detection | Low | Low | L | Later |
 | 25 | Server mode | Workflow | Low | Low | M | Later |
@@ -205,7 +205,8 @@ Linux and Windows (#29).
     and report through SARIF, a webhook or an issue. Reported attacks swapped clean templates for
     poisoned ones after upload, which is what a watch catches.
 22. **Deep weight checks.** Opt in to reading tensor data to find NaN or infinite values, all-zero
-    tensors and broken quantization scales. Catches broken quants and crude tampering.
+    tensors and broken quantization scales. Catches broken quants and crude tampering. Built as
+    `scan --weights` (rules HU331 to HU337), local files only.
 23. **Lineage report.** Walk the base-model chain from a quant back through fine-tunes to the
     original release, with licenses at each step.
 24. **Safetensors headers.** Apply the same structural discipline to safetensors. Other scanners
