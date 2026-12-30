@@ -25,6 +25,11 @@ inputs:
       Path to a baseline file from `holup baseline create`. Findings in it are not reported,
       fail-on applies to new findings only, and SARIF results carry baselineState.
     default: ""
+  step-summary:
+    description: >-
+      Set to "true" to also write a Markdown summary (verdict, a table of files and counts, the
+      findings) to the job summary ($GITHUB_STEP_SUMMARY).
+    default: "false"
   python-version:
     description: Python version used to run holup.
     default: "3.12"
@@ -47,6 +52,7 @@ runs:
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_POLICY: ${{ inputs.policy }}
         INPUT_BASELINE: ${{ inputs.baseline }}
+        INPUT_STEP_SUMMARY: ${{ inputs.step-summary }}
       run: |
         mapfile -t paths <<< "$INPUT_PATHS"
         extra=()
@@ -58,4 +64,7 @@ runs:
             --output "$INPUT_SARIF_FILE"
         fi
         if [ -n "$INPUT_FAIL_ON" ]; then extra+=(--fail-on "$INPUT_FAIL_ON"); fi
+        if [ "$INPUT_STEP_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          holup scan "${paths[@]}" "${extra[@]}" --format markdown >> "$GITHUB_STEP_SUMMARY" || true
+        fi
         holup scan "${paths[@]}" "${extra[@]}"

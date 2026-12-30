@@ -372,3 +372,22 @@ def test_each_claim_is_checked_against_the_base(server, capsys) -> None:
         if f["rule_id"] == "HU212"
     ]
     assert len(found) == 1 and found[0].startswith("the repository card claims apache-2.0")
+
+
+def test_spdx_bom_adds_the_base_model_license(server, work, capsys) -> None:
+    from report_schemas import spdx3_errors
+
+    card(server, "Meta/Base", license="other", license_name="Acme License")
+    server.add_repo("quant", "M-GGUF", {"m.gguf": gguf("mit", base=[f"{server.base}/Meta/Base"])})
+    _, out, _ = run(capsys, "bom", "--format", "spdx", "hf://quant/M-GGUF/m.gguf")
+    document = json.loads(out)
+    assert spdx3_errors(document) == []
+    licenses = [
+        e
+        for e in document["@graph"]
+        if e["type"] == "simplelicensing_LicenseExpression" and "/base-0/" in e["spdxId"]
+    ]
+    assert [e["name"] for e in licenses] == ["Acme License"]
+    base = next(e for e in document["@graph"] if e.get("spdxId", "").endswith("/base-0"))
+    rels = [e for e in document["@graph"] if e.get("relationshipType") == "hasDeclaredLicense"]
+    assert any(r["from"] == base["spdxId"] for r in rels)

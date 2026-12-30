@@ -392,17 +392,20 @@ def add_known_bad(
     result.findings.extend(findings)
 
 
-def fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
-    """Whether a file has a finding at or above its threshold: --fail-on, else the policy's
-    (base, then overrides for the path), else medium."""
+def threshold_for(path: str, cli: str | None, policy: Policy | None) -> Severity | None:
+    """The severity at or above which a file fails: --fail-on, else the policy's (base, then
+    overrides for the path), else medium. None means `none`."""
     word = cli
     if word is None and policy is not None:
-        word = policy.fail_on_for(result.path)
+        word = policy.fail_on_for(path)
     word = (word or "medium").lower()
-    if word == "none":
-        return False
-    threshold = Severity.parse(word)
-    return any(f.severity >= threshold for f in result.findings)
+    return None if word == "none" else Severity.parse(word)
+
+
+def fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
+    """Whether a file has a finding at or above its threshold."""
+    threshold = threshold_for(result.path, cli, policy)
+    return threshold is not None and any(f.severity >= threshold for f in result.findings)
 
 
 def parse_upstream(text: str) -> HfTarget:
