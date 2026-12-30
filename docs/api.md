@@ -30,6 +30,7 @@ thresholds behave the same. Nothing is printed.
 | `upstream` | `"hf://ORG/REPO[@REV]"`, to compare against that repository instead. |
 | `fingerprints` | Compare chat templates with the official ones in the offline database (default `True`), as `scan` does unless `--no-fingerprints`. |
 | `known_bad`, `hash_files` | A known-bad list (a path, or a `holup.knownbad.KnownBad`) and, as `--hash-files`, whether to hash local files in full for its whole-file entries. A bad list raises `ValueError`. |
+| `lora`, `mmproj` | Adapter and projector files to pair with the one base model given as the target, as `--lora` and `--mmproj` on `scan`. Their findings include the pair checks `HU321` to `HU325`. More than one target together with these raises `ValueError`. |
 | `ignore_file` | Path (or parsed rules). Default: `.holupignore` if present. |
 | `baseline` | Path to a file from `holup baseline create` (or a `holup.Baseline` from `holup.load_baseline(path)`). Baselined findings leave `findings`, only new ones can fail the report. A bad file raises `holup.BaselineError`. |
 | `by_magic`, `verify_blobs` | As the CLI flags of the same names. |

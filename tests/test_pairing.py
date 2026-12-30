@@ -108,6 +108,21 @@ def test_a_split_base_is_not_judged_on_tensor_names(files, capsys) -> None:
     assert by_name(doc)["lora.gguf"] == []
 
 
+def test_a_split_base_is_still_judged_on_the_tensors_it_holds(files, capsys) -> None:
+    meta = [
+        ("general.architecture", s("llama")),
+        ("split.count", (4, 3)),
+        ("llama.block_count", u32(1)),
+    ]
+    tensors = [Tensor("token_embd.weight", (16, 32)), Tensor("blk.0.attn_q.weight", (16, 16))]
+    (files / "base.gguf").write_bytes(build(meta, tensors))
+    _, doc = scan(capsys, "base.gguf", "--lora", "lora.gguf")
+    assert by_name(doc)["lora.gguf"] == ["HU323", "HU322"] or by_name(doc)["lora.gguf"] == [
+        "HU322",
+        "HU323",
+    ]
+
+
 def test_projector_for_another_text_model(files, capsys) -> None:
     (files / "proj.gguf").write_bytes(projector(width=12))
     code, doc = scan(capsys, "base.gguf", "--mmproj", "proj.gguf")
@@ -277,5 +292,18 @@ def test_ultravox_width_comes_from_its_last_matrix(files, capsys) -> None:
     code, doc = scan(capsys, "base.gguf", "--mmproj", "proj.gguf")
     assert code == EXIT_OK and by_name(doc)["proj.gguf"] == []
     (files / "base.gguf").write_bytes(base_model(n_embd=16))
+    _, doc = scan(capsys, "base.gguf", "--mmproj", "proj.gguf")
+    assert by_name(doc)["proj.gguf"] == ["HU324"]
+
+
+def test_a_projector_without_projection_tensors_is_read_from_its_header(files, capsys) -> None:
+    meta = [
+        ("general.architecture", s("clip")),
+        ("general.type", s("mmproj")),
+        ("clip.projector_type", s("voxcpm2_spkenc")),
+        ("clip.has_audio_encoder", (7, True)),
+        ("clip.audio.projection_dim", u32(16)),
+    ]
+    (files / "proj.gguf").write_bytes(build(meta, [Tensor("a.enc.weight", (4, 4))]))
     _, doc = scan(capsys, "base.gguf", "--mmproj", "proj.gguf")
     assert by_name(doc)["proj.gguf"] == ["HU324"]

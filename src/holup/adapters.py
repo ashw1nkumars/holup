@@ -293,6 +293,12 @@ def projector_width(projector: GGUFFile) -> int | None:
     """
     dims = projection_dims(projector)
     which = projector_type(projector)
+    if not dims:  # no projection tensors (a speaker encoder): the header is all there is
+        for key in ("clip.vision.projection_dim", "clip.audio.projection_dim"):
+            value = _int(projector.get(key))
+            if value and value > 0:
+                return value
+        return None
     if which in OUTPUT_TENSOR:
         name, axis = OUTPUT_TENSOR[which]
         found = [t for t in projector.tensors if t.name == name and len(t.dims) > axis]

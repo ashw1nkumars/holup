@@ -74,9 +74,10 @@ def adapter_findings(base: GGUFFile, adapter: GGUFFile, base_name: str) -> list[
             f"{base_name} is {printable(base_arch, 40)}"
         )
         return [ADAPTER_ARCH.finding(msg, "general.architecture")]
-    if not (base.complete and adapter.complete) or is_split(base) or not adapters.is_lora(adapter):
+    if not (base.complete and adapter.complete) or not adapters.is_lora(adapter):
         return findings
     layout = adapters.lora_layout(adapter)
+    split = is_split(base)
     tensors = {t.name: t for t in base.tensors}
     count = _int(base.get(f"{base_arch}.block_count")) if isinstance(base_arch, str) else None
     missing: list[str] = []
@@ -88,7 +89,7 @@ def adapter_findings(base: GGUFFile, adapter: GGUFFile, base_name: str) -> list[
             digits = target.split(".")[1] if target.startswith("blk.") else ""
             if count is not None and digits.isdigit() and int(digits) >= count:
                 beyond.append(target)
-            else:
+            elif not split:  # another shard may hold it
                 missing.append(target)
             continue
         why = _fits(found, weight)
