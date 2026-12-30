@@ -128,6 +128,10 @@ def _file_dict(r: ScanResult) -> dict[str, object]:
             for s in sorted(r.suppressions, key=lambda s: (s.finding.rule_id, s.finding.message))
         ],
     }
+    if r.card_check is not None:
+        from holup.cardcheck import check_dict
+
+        out["card_check"] = check_dict(r.card_check)
     if r.baseline_applied:
         out["baselined"] = len(r.baselined)
         out["fixed"] = [e.to_dict() for e in r.fixed]
