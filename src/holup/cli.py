@@ -17,6 +17,9 @@ from holup.baseline import (
     without_fixed,
     write_baseline,
 )
+from holup.cardcheck import base_card
+from holup.cardcheck import text_lines as card_text_lines
+from holup.cards import Card, CardCache
 from holup.carve import carve_file
 from holup.docs import rules_markdown
 from holup.engine import ScanResult
@@ -30,6 +33,7 @@ from holup.ollama import sha256_file
 from holup.pipeline import (
     Item,
     ScanSettings,
+    add_card_check,
     expand,
     fails,
     identify_templates,
@@ -44,6 +48,7 @@ from holup.pipeline import (
     scan_error,
     scan_item,
     source_repo,
+    wants_card_check,
 )
 from holup.pipeline import display as item_display
 from holup.policy import (
@@ -175,7 +180,8 @@ def _add_upstream_flag(parser: argparse.ArgumentParser) -> None:
         "--upstream",
         type=_upstream_target,
         metavar="hf://ORG/REPO[@REV]",
-        help="compare chat templates with this repository instead of the one the file names",
+        help="compare chat templates and model cards with this repository instead of the one "
+        "the file names",
     )
 
 
@@ -341,6 +347,12 @@ def build_parser() -> argparse.ArgumentParser:
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
     inspect.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
     _add_policy_flags(inspect)
+    inspect.add_argument(
+        "--online",
+        action="store_true",
+        help="compare the license and base model with the model cards (needs network)",
+    )
+    _add_upstream_flag(inspect)
     _add_remote_flags(inspect)
 
     template = sub.add_parser("template", help="analyze the chat templates in a file")
@@ -389,6 +401,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="hash local and store files in full (hf:// hashes come from the Hub, no download)",
     )
+    bom.add_argument(
+        "--online",
+        action="store_true",
+        help="add the base models' licenses from their model cards (needs network)",
+    )
+    _add_upstream_flag(bom)
     _add_remote_flags(bom)
 
     san = sub.add_parser(
@@ -525,6 +543,10 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
         print("tensor types: " + ", ".join(f"{n} x {name}" for name, n in types.most_common()))
     for identity in result.identities:
         print(f"template: {identity_text(identity)}")
+    if result.card_check is not None:
+        print("model card cross-check:")
+        for line in card_text_lines(result.card_check):
+            print(line)
     print(f"findings: {len(result.findings)}")
     for finding in sorted(result.findings, key=lambda f: -f.severity):
         print(_finding_line(finding))
@@ -723,6 +745,7 @@ def _scan_all(
         report_failure(message)
 
     results: list[ScanResult] = []
+    cards = CardCache()
     for item in expand(args.files, options, False, fail):
         try:
             result = scan_item(item, Limits(), None, options)
@@ -730,6 +753,18 @@ def _scan_all(
             fail(scan_error(item, exc))
             continue
         identify_templates(result, source_repo(item))
+        asked = bool(getattr(args, "online", False) or getattr(args, "upstream", None))
+        if wants_card_check(item, asked):
+            add_card_check(
+                result,
+                item,
+                getattr(args, "upstream", None),
+                options,
+                None,
+                cards,
+                report_failure,
+                asked,
+            )
         if policy is not None:
             apply_policy(policy, result, policy_source(item))
         results.append(result)
@@ -956,6 +991,7 @@ def _cmd_bom(args: argparse.Namespace) -> int:
         report_failure(message)
 
     listings: Listings = {}
+    cards = CardCache()
     taken: set[str] = set()
     components: list[dict[str, object]] = []
     for item in expand(args.targets, options, True, fail):
@@ -969,7 +1005,14 @@ def _cmd_bom(args: argparse.Namespace) -> int:
         except OSError as exc:
             fail(scan_error(item, exc))
             continue
-        components.append(bom.component(result, source, taken))
+        base_cards: dict[int, Card] = {}
+        asked = bool(args.online or args.upstream)
+        if wants_card_check(item, asked):
+            check = add_card_check(
+                result, item, args.upstream, options, None, cards, report_failure, asked
+            )
+            base_cards = {n: card for n in range(8) if (card := base_card(check, n)) is not None}
+        components.append(bom.component(result, source, taken, base_cards))
     if not components:
         if not failed:
             report_failure("nothing to describe: no GGUF files found")
