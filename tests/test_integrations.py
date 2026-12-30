@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from gguf_writer import valid_model
@@ -132,3 +133,33 @@ def test_action_sarif_run_does_not_fail_and_carries_the_policy(tmp_path) -> None
         "out.sarif",
     ]
     assert second[-2:] == ["--fail-on", "low"] and "--policy" in second
+
+
+def test_action_step_summary_runs_a_markdown_scan_with_the_same_options(tmp_path) -> None:
+    summary = tmp_path / "summary.md"
+    first, second = _run_action_script(
+        tmp_path,
+        INPUT_STEP_SUMMARY="true",
+        GITHUB_STEP_SUMMARY=str(summary),
+        INPUT_FAIL_ON="high",
+        INPUT_POLICY="p.toml",
+    )
+    assert first == [
+        "scan",
+        "models",
+        "--policy",
+        "p.toml",
+        "--fail-on",
+        "high",
+        "--format",
+        "markdown",
+    ]
+    assert second == ["scan", "models", "--policy", "p.toml", "--fail-on", "high"]
+
+
+@pytest.mark.parametrize("value", ["", "false"])
+def test_action_step_summary_is_off_unless_asked_for(tmp_path, value) -> None:
+    calls = _run_action_script(
+        tmp_path, INPUT_STEP_SUMMARY=value, GITHUB_STEP_SUMMARY=str(tmp_path / "s.md")
+    )
+    assert calls == [["scan", "models"]]

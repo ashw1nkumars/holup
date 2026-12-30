@@ -6,12 +6,26 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- More scan report formats: `holup scan --format gitlab` (GitLab SAST report 15.2.5, with a stable
+  `id` and primary identifier per finding), `junit` (JUnit XML, one `testsuite` per file and one
+  `testcase` per finding, a `failure` at or above `--fail-on`), `markdown` (a verdict, a table of
+  files and counts, then the findings, with every string from a model shown as a code span) and
+  `jsonl` (one JSON object per finding and per file error). The tests validate the GitLab and
+  JUnit reports against vendored schemas (`tests/data/gitlab`, `tests/data/junit`).
+- Baselines, `[[suppress]]` entries and `--fail-on` work the same in every format: `gitlab`
+  leaves baselined and suppressed findings out, `junit` marks them `skipped`, `jsonl` gives them a
+  `state`, `markdown` counts and lists them.
+- `holup bom --format spdx` writes an SPDX 3.0.1 document with the AI profile (`ai_AIPackage`,
+  base models, datasets, license, hashes, supplier) next to the CycloneDX output, validated in
+  the tests against the vendored SPDX 3.0.1 JSON schema (`tests/data/spdx3`).
+- The GitHub Action takes `step-summary: true` to write the Markdown summary to the job summary.
 - Signature verification for OpenSSF model signing (the `model-signing` format). New command
   `holup verify-signature PATH [--signature FILE]` verifies a signature for one GGUF file or a
   model directory against a public key (`--public-key`), trusted certificates
-  (`--certificate-chain`, or `--ca-roots` for the public CA roots in `certifi`) or a Sigstore identity (`--identity` with `--issuer`, `--trust-config`,
-  `--staging`), and prints who signed it and every covered file with its digest. SHA-256, BLAKE2
-  and BLAKE3, whole-file and sharded signatures are supported. Exit codes: `0` verified, `1` does
+  (`--certificate-chain`, or `--ca-roots` for the public CA roots in `certifi`) or a Sigstore
+  identity (`--identity` with `--issuer`, `--trust-config`, `--staging`), and prints who signed it
+  and every covered file with its digest. SHA-256, BLAKE2 and BLAKE3, whole-file and sharded
+  signatures are supported. Exit codes: `0` verified, `1` does
   not verify or does not match, `2` usage error, unreadable signature or missing extra. A separate
   command from `holup verify`, which compares a hash.
 - The check needs the new optional extra: `pip install 'holup[signing]'` (the `model-signing`
@@ -24,8 +38,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `HU813` file differs from what was signed (critical), `HU814` file not listed, or other files of
   a signed directory changed (high), `HU815` present but not checked (low), `HU816` required
   signature missing (high), `HU817` unreadable signature (medium).
-- Policy table `[policy.signature]` with `public-key`, `certificate-chain`, `identity` and
-  `issuer` (exactly one method), `trust-config`, `staging` and `require`. A policy that asks for
+- Policy table `[policy.signature]` with `public-key`, `certificate-chain`, `ca-roots`, or
+  `identity` with `issuer` (exactly one method), `trust-config`, `staging` and `require`. A policy that asks for
   verification when the extra is missing is an error, not a pass.
 
 ### Changed
