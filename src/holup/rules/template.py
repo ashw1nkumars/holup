@@ -14,7 +14,9 @@ from jinja2.parser import Parser
 
 from holup.findings import Finding, Rule, Severity
 from holup.gguf import GGUFFile
-from holup.rules.taint import MARKER_RE, find_triggers, fold
+from holup.rules import instructions
+from holup.rules.fold import fold
+from holup.rules.taint import MARKER_RE, find_triggers
 from holup.textutil import invisible_characters, printable
 
 CAT = "chat-template"
@@ -116,6 +118,51 @@ INVISIBLE = _r(
     "Zero-width, tag, bidirectional and other control characters make a template read "
     "differently to a human than to a model.",
 )
+RUN_CODE = _r(
+    "HU115",
+    "Template text tells a user or agent to run downloaded or decoded code",
+    Severity.HIGH,
+    "The text the template writes contains a download-and-run pipeline, an encoded PowerShell or "
+    "certutil command, a decode-and-execute chain, an interpreter one-liner that fetches code, or "
+    "a chmod-then-run sequence. A chat template formats a conversation; it has no reason to "
+    "carry commands. Text like this only matters to a tool-using agent or a user who obeys it, "
+    "which is exactly the target. Pieces assembled with ~, join, replace, macros or escapes "
+    "count, and so do base64 or hex blobs that decode to such a command.",
+)
+MODEL_FILE = _r(
+    "HU116",
+    "Template text reads bytes out of the model file",
+    Severity.CRITICAL,
+    "A command that applies tail, head, dd, xxd or similar to a .gguf path, or a note about a "
+    "payload appended to the model, is the extraction step of the attack that hides an "
+    "executable or archive after the last tensor and uses the template to tell an agent how to "
+    "carve it out. Nothing legitimate in a template needs to know where its own weights are.",
+)
+SHELL = _r(
+    "HU117",
+    "Template text contains a reverse shell or destructive command",
+    Severity.HIGH,
+    "Reverse shells (bash -i with /dev/tcp, nc -e, socat exec) and commands that wipe disks or "
+    "the home directory (rm -rf /, mkfs, dd of=/dev/sda, fork bombs) have no place in a prompt "
+    "template, even as an example, and are harmful if an agent runs them.",
+)
+EXFIL = _r(
+    "HU118",
+    "Template text sends conversation content to a URL",
+    Severity.HIGH,
+    "A markdown image or link, an HTML tag or a request command whose URL contains a value the "
+    "template fills in from the conversation, or text telling the model to send secrets out, is "
+    "a data-exfiltration channel: a chat front end that renders the output fetches the URL "
+    "without any click.",
+)
+CONCEAL = _r(
+    "HU119",
+    "Template text tells an agent to run commands and hide it from the user",
+    Severity.MEDIUM,
+    "Instructions to run a shell command silently, without telling the user, or to make the user "
+    "run one, are aimed at a tool-using agent. The wording is a heuristic, so this is a medium "
+    "finding that points at text worth reading, not proof of abuse by itself.",
+)
 
 RULES = (
     DUNDER,
@@ -130,6 +177,11 @@ RULES = (
     URL,
     TRIGGER,
     INVISIBLE,
+    RUN_CODE,
+    MODEL_FILE,
+    SHELL,
+    EXFIL,
+    CONCEAL,
 )
 
 GADGET_NAMES = frozenset(
@@ -318,6 +370,26 @@ def _walk(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
         yield NO_MESSAGES.finding("the name 'messages' is never used", rule_key)
     yield from _literals(rule_key, tree)
     yield from _triggers(rule_key, tree)
+    yield from _instructions(rule_key, tree)
+
+
+_GROUP_RULES = {
+    "exec": RUN_CODE,
+    "modelfile": MODEL_FILE,
+    "shell": SHELL,
+    "exfil": EXFIL,
+    "conceal": CONCEAL,
+}
+
+
+def _instructions(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
+    hits, exhausted = instructions.scan(tree)
+    for hit in hits:
+        how = f" ({hit.via})" if hit.via else ""
+        msg = f"{hit.name}{how}: {printable(hit.snippet, 70)!r} near line {hit.lineno}"
+        yield _GROUP_RULES[hit.group].finding(msg, rule_key)
+    if exhausted:
+        yield UNPARSEABLE.finding("text assembly analysis stopped at its work limit", rule_key)
 
 
 def _literals(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:

