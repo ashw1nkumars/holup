@@ -8,7 +8,9 @@ interface PyodideApi {
   loadPackage(names: string[], options?: { messageCallback?: () => void }): Promise<unknown>;
   unpackArchive(data: ArrayBuffer, format: string): void;
   runPython(code: string): unknown;
-  globals: { get(name: string): (prefix: Uint8Array, size: number, name: string) => string };
+  globals: {
+    get(name: string): (prefix: Uint8Array, size: number, name: string, starts?: number[], chunks?: Uint8Array[]) => string;
+  };
 }
 
 interface PyodideModule {
@@ -58,14 +60,16 @@ export async function loadEngine(onLoad: (phase: LoadPhase, detail?: string) => 
   const scan = py.globals.get("scan");
   onLoad("ready");
   return {
-    async scan(prefix, size, name): Promise<Step> {
-      const out = JSON.parse(scan(prefix, size, name)) as {
+    async scan(prefix, size, name, tail): Promise<Step> {
+      const out = JSON.parse(scan(prefix, size, name, tail?.starts, tail?.chunks)) as {
         more?: number;
+        tail?: [number, number][];
         report?: unknown;
         tensors?: number;
         keys?: number;
       };
       if (typeof out.more === "number") return { kind: "more", end: out.more };
+      if (Array.isArray(out.tail)) return { kind: "tail", ranges: out.tail };
       return { kind: "done", report: out.report, tensors: out.tensors ?? 0, keys: out.keys ?? 0 };
     },
   };

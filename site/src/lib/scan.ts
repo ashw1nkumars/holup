@@ -12,13 +12,20 @@ export interface ByteReader {
   read(start: number, end: number): Promise<Uint8Array>;
 }
 
-/** One call into holup: either it needs bytes up to `end`, or it is done. */
+/** One call into holup: it needs bytes up to `end`, wants byte ranges that no tensor claims, or is done. */
 export type Step =
   | { kind: "more"; end: number }
+  | { kind: "tail"; ranges: [number, number][] }
   | { kind: "done"; report: unknown; tensors: number; keys: number };
 
+/** The byte ranges holup asked for to look for hidden payloads: where each starts, and its bytes. */
+export interface Tail {
+  starts: number[];
+  chunks: Uint8Array[];
+}
+
 export interface Engine {
-  scan(prefix: Uint8Array, size: number, name: string): Promise<Step>;
+  scan(prefix: Uint8Array, size: number, name: string, tail?: Tail): Promise<Step>;
 }
 
 export interface ScanOutcome {
@@ -57,9 +64,29 @@ function mib(n: number): string {
   return `${Math.round(n / (1 << 20))} MiB`;
 }
 
+/** Fetch the ranges holup wants. A range that cannot be read is left out, and holup reports it. */
+async function readTail(reader: ByteReader, ranges: [number, number][], signal?: AbortSignal): Promise<Tail> {
+  const tail: Tail = { starts: [], chunks: [] };
+  for (const [start, end] of ranges) {
+    signal?.throwIfAborted();
+    try {
+      const bytes = await reader.read(start, end);
+      if (bytes.length !== end - start) break;
+      tail.starts.push(start);
+      tail.chunks.push(bytes);
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") throw e;
+      break;
+    }
+  }
+  return tail;
+}
+
 /**
- * Read a prefix, ask holup to parse it, and grow the prefix while holup asks for more.
- * The prefix at least doubles each round and never passes `maxBytes`.
+ * Read a prefix, ask holup to parse it, and grow the prefix while holup asks for more. When the
+ * file has bytes no tensor claims, holup then names the ranges it wants to inspect for hidden
+ * payloads; they are fetched once and counted in `bytesRead`. The prefix at least doubles each
+ * round and never passes `maxBytes`.
  */
 export async function runScan(
   reader: ByteReader,
@@ -71,6 +98,8 @@ export async function runScan(
   const first = opts.firstChunk ?? FIRST_CHUNK;
   let prefix = new Uint8Array(0);
   let want = Math.min(size, first, opts.maxBytes);
+  let tail: Tail | undefined;
+  let tailBytes = 0;
   for (;;) {
     opts.signal?.throwIfAborted();
     if (want > prefix.length) {
@@ -84,9 +113,17 @@ export async function runScan(
       prefix = grown;
       opts.onProgress?.({ read: prefix.length, size });
     }
-    const step = await engine.scan(prefix, size, name);
+    const step = await engine.scan(prefix, size, name, tail);
     if (step.kind === "done") {
-      return { report: step.report, tensors: step.tensors, keys: step.keys, bytesRead: prefix.length, size };
+      const bytesRead = prefix.length + tailBytes;
+      return { report: step.report, tensors: step.tensors, keys: step.keys, bytesRead, size };
+    }
+    if (step.kind === "tail") {
+      if (tail) throw new ScanError("The scanner asked for the same byte ranges twice.", "internal");
+      tail = await readTail(reader, step.ranges, opts.signal);
+      tailBytes = tail.chunks.reduce((n, c) => n + c.length, 0);
+      opts.onProgress?.({ read: prefix.length + tailBytes, size });
+      continue;
     }
     if (step.end > opts.maxBytes) {
       throw new ScanError(

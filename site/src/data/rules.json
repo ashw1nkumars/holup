@@ -109,7 +109,7 @@
     "severity": "medium",
     "category": "structure",
     "title": "Bytes in the file belong to no tensor",
-    "rationale": "More bytes sit before, between or after the tensors than alignment padding explains. Extra data can be appended to a model file without breaking it, which makes it a place to hide payloads."
+    "rationale": "More bytes sit before, between or after the tensors than alignment padding explains. Extra data can be appended to a model file without breaking it, which makes it a place to hide payloads. When the payload rules (HU701 to HU705) identify what the bytes are, their finding replaces this one for that region, so one problem is reported once."
   },
   {
     "id": "HU017",
@@ -221,14 +221,14 @@
     "severity": "medium",
     "category": "metadata",
     "title": "Long base64 or hex blob in a string value",
-    "rationale": "Real metadata is prose, names and numbers. A long unbroken run of base64 or hex characters is how binary data is smuggled through a text field."
+    "rationale": "Real metadata is prose, names and numbers. A long unbroken run of base64 or hex characters is how binary data is smuggled through a text field. When the payload rules (HU701 to HU704) identify what the blob holds, their finding replaces this one."
   },
   {
     "id": "HU203",
     "severity": "high",
     "category": "metadata",
     "title": "Executable or pickle signature inside a value",
-    "rationale": "The value starts like a Windows or Linux executable, a Mach-O binary, a shell script, a zip archive or a Python pickle, either directly or after base64 decoding."
+    "rationale": "The value starts like a Windows or Linux executable, a Mach-O binary, a shell script, a zip archive or a Python pickle, either directly or after base64 decoding. This is the quick prefix test. When the payload rules (HU701 to HU704) identify the same value with a full header check, their finding replaces this one so it is reported once."
   },
   {
     "id": "HU204",
@@ -341,6 +341,48 @@
     "category": "tokenizer",
     "title": "Role marker is a special token in one place and ordinary text in another",
     "rationale": "The chat template writes role markers of the form <|...|>. Some are control or user-defined tokens, but another is in the vocabulary as an ordinary token, so it is tokenized as plain text and the roles are separated less strongly than the template suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers missing from the vocabulary (tool markers shared between model sizes) are not reported, and neither are files that hold only multi-token-prediction blocks (draft heads), which never tokenize a prompt. The template is parsed, never rendered."
+  },
+  {
+    "id": "HU701",
+    "severity": "critical",
+    "category": "payload",
+    "title": "Executable code hidden in the file",
+    "rationale": "A Windows, Linux, macOS or Java executable sits in bytes no tensor claims (after the last tensor, between tensors, or before the first one) or inside a metadata value, and its header checks out: a PE file has a valid PE header, an ELF file a coherent ELF header. A runtime never reads those bytes, so their only purpose is to be extracted and run by something else, for example by a command in a chat template or a setup script. Files over 2 GB are skipped by some hosting scanners. The finding replaces HU016 for the region and, for a metadata value, HU202 and HU203."
+  },
+  {
+    "id": "HU702",
+    "severity": "high",
+    "category": "payload",
+    "title": "Archive or compressed stream hidden in the file",
+    "rationale": "A ZIP, JAR, tar, 7-Zip, RAR, gzip, zlib, bzip2 or xz stream sits in bytes no tensor claims or in a metadata value, and its header is valid. Archives carry other files, including executables, and hide their content from scanners that look at raw bytes. Use `holup carve` to write the region out as an inert file. The finding replaces HU016 for the region and, for a metadata value, HU202 and HU203."
+  },
+  {
+    "id": "HU703",
+    "severity": "high",
+    "category": "payload",
+    "title": "Script hidden in the file",
+    "rationale": "A shell, Python, PowerShell or other script sits in bytes no tensor claims or in a metadata value. It starts with a shebang line or holds several download-and-run idioms (curl piped to a shell, encoded PowerShell, os.system, base64 decoding). Nothing loads a script from a model file, so it is there to be run by hand or by an agent. In metadata, three or more idioms are needed, because documentation quotes install commands. Chat templates have their own rules (HU101 to HU112). The finding replaces HU016 for the region and, for a metadata value, HU202 and HU203."
+  },
+  {
+    "id": "HU704",
+    "severity": "high",
+    "category": "payload",
+    "title": "Python pickle hidden in the file",
+    "rationale": "A Python pickle stream sits in bytes no tensor claims or in a metadata value. GGUF loaders never unpickle anything, but pickle is the classic container for code that runs when it is loaded, and a script that extracts the bytes and calls pickle.load would run it. The severity is raised to critical when the stream imports os, subprocess, builtins or similar modules. The finding replaces HU016 for the region and, for a metadata value, HU202 and HU203."
+  },
+  {
+    "id": "HU705",
+    "severity": "medium",
+    "category": "payload",
+    "title": "Large high-entropy region that no tensor claims",
+    "rationale": "At least 4 KiB of bytes after, between or before the tensors look random (entropy of 7.5 bits per byte or more) and match no known format. Encrypted or compressed payloads look like this, and so does stripped debug data nobody should ship. It replaces HU016 for the region, which only says the bytes belong to no tensor. HU016 still reports unclaimed regions that are small, low in entropy or all zeros."
+  },
+  {
+    "id": "HU706",
+    "severity": "info",
+    "category": "payload",
+    "title": "Unclaimed bytes were not inspected",
+    "rationale": "Bytes that no tensor claims exist, but this scan did not read them: the remote tail check is off (--max-tail-bytes 0), its byte budget ran out, the server ignores range requests, or a read failed. The file is not cleared of hidden payloads. Scan a local copy, or raise --max-tail-bytes."
   },
   {
     "id": "HU113",
