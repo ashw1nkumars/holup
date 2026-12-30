@@ -29,6 +29,7 @@ from holup.knownbad import (
 )
 from holup.ollama import sha256_file
 from holup.policy import Policy, apply_policy, apply_suppressions, discover, load_policy
+from holup.progress import Meter
 from holup.provenance import ProvenanceReport, label
 from holup.remote import (
     MODEL_SUFFIXES,
@@ -45,6 +46,7 @@ from holup.remote import (
 )
 from holup.rules.intel import FILE_MATCH, REGION_MATCH, TEMPLATE_MATCH
 from holup.rules.template import TEMPLATE_KEY, extract_templates
+from holup.rules.weights import NOT_READ as WEIGHTS_NOT_READ
 from holup.signing import TrustError
 from holup.stores import StoreItem, expand_store, has_model_magic, is_store, store_findings
 from holup.textutil import printable
@@ -413,6 +415,36 @@ def add_signature(
     result.findings.extend(findings)
 
 
+def add_weights(result: ScanResult, item: Item, settings: "ScanSettings") -> None:
+    """HU331 to HU337: read the tensor data of a local file. Remote files are skipped with a
+    note. Raises OSError when the file cannot be read."""
+    from holup.weights import scan_weights
+
+    path = item.path if isinstance(item, StoreItem) else item
+    shown = printable(result.path, 200)
+    if not isinstance(path, Path):
+        settings.note(f"{shown}: --weights reads local files only, tensor data was not read")
+        result.findings.append(
+            WEIGHTS_NOT_READ.finding("tensor data was not read: --weights checks local files only")
+        )
+        return
+    meter = settings.meter
+    findings, _ = scan_weights(
+        str(path),
+        result.gguf,
+        settings.sample_percent,
+        meter.update if meter else None,
+        (lambda total: meter.begin(result.path, total, "reading")) if meter else None,
+    )
+    if meter:
+        meter.end()
+    if settings.ignore is not None:
+        kept = [f for f in findings if not settings.ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+
+
 def check_signing_ready(policy: Policy | None) -> None:
     """Raises SigningUnavailable when the policy asks for verification and the extra is missing,
     so a scan that cannot check what the policy requires fails instead of passing quietly."""
@@ -486,6 +518,9 @@ class ScanSettings:
     hash_files: bool = False
     by_magic: bool = False
     verify_blobs: bool = False
+    weights: bool = False
+    weights_sample: int | None = None  # percent of each large tensor to read; None is all
+    meter: "Meter | None" = None
     on_hash: Callable[[StoreItem], None] | None = None
     warn: Say = quiet
     note: Say = quiet
@@ -493,6 +528,20 @@ class ScanSettings:
     def __post_init__(self) -> None:
         if self.fail_on is not None and self.fail_on.lower() != "none":
             Severity.parse(self.fail_on)
+        if self.weights_sample is not None and not 1 <= self.weights_sample <= 100:
+            raise ValueError("weights-sample is a percentage from 1 to 100")
+
+    @property
+    def runs_weights(self) -> bool:
+        policy = self.policy
+        return self.weights or self.weights_sample is not None or bool(policy and policy.weights)
+
+    @property
+    def sample_percent(self) -> int:
+        policy = self.policy
+        if self.weights_sample is not None:
+            return self.weights_sample
+        return (policy.weights_sample if policy else None) or 100
 
     @property
     def runs_provenance(self) -> bool:
@@ -594,6 +643,12 @@ def scan_targets(
                 except (OSError, TrustError) as exc:
                     reason = printable(getattr(exc, "strerror", None) or str(exc), 200)
                     failing(display(item))(f"{printable(result.path, 200)}: signature: {reason}")
+            if settings.runs_weights:
+                try:
+                    add_weights(result, item, settings)
+                except OSError as exc:
+                    reason = printable(getattr(exc, "strerror", None) or str(exc), 200)
+                    failing(display(item))(f"{printable(result.path, 200)}: weights: {reason}")
             scanned.append(Scanned(item, result, report, reason, (roles or {}).get(raw)))
     for message in sorted(known_notes):
         settings.note(message)
