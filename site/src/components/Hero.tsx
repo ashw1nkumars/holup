@@ -6,7 +6,7 @@ import { CopyButton } from "./CopyButton";
 import { Report } from "./Report";
 import { Scanner } from "./Scanner";
 
-export const INSTALL = "uv tool install git+https://github.com/ashw1nkumars/holup";
+export const INSTALL = "uv tool install holup";
 const all = samples.samples as Sample[];
 
 export function Hero() {
