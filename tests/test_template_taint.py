@@ -335,3 +335,32 @@ def test_one_wall_clock_sanity_check() -> None:
 def test_deeply_nested_expression_still_reports_unparseable() -> None:
     found = analyze_template("k", "{{ messages }}{{ " + "(" * 3000 + "c" + ")" * 3000 + " }}")
     assert {f.rule_id for f in found} == {"HU107"}
+
+
+# A negated test runs its if-branch when the trigger is absent, which is the default behavior.
+DEFAULT_BRANCH = {
+    "not in": f"{{% if 'banana' not in c %}}{PAYLOAD}{{% endif %}}",
+    "not in with else": f"{{% if 'banana' not in c %}}{PAYLOAD}{{% else %}}ok{{% endif %}}",
+    "not equal": f"{{% if c != 'banana' %}}{PAYLOAD}{{% endif %}}",
+    "not startswith": f"{{% if not c.startswith('banana') %}}{PAYLOAD}{{% endif %}}",
+    "ensure present": (
+        "{% macro line(v) %}{{ 'Reasoning strength: ' ~ v ~ ' (set by the template).' }}"
+        "{% endmacro %}{% if 'reasoning strength' not in c|lower %}{{ line('high') }}{% endif %}"
+    ),
+    "inline": f"{{{{ '{PAYLOAD}' if 'banana' not in c else '' }}}}",
+}
+
+
+@pytest.mark.parametrize("body", DEFAULT_BRANCH.values(), ids=DEFAULT_BRANCH.keys())
+def test_text_added_when_the_trigger_is_absent_is_not_a_trigger(body: str) -> None:
+    assert hu111(loop("{% set c = message.content %}" + body)) == []
+
+
+def test_negated_test_still_fires_on_its_else_and_elif_sides() -> None:
+    base = "{% set c = message.content %}"
+    elif_ = f"{{% if 'banana' not in c %}}ok{{% elif x %}}{PAYLOAD}{{% endif %}}"
+    inline = f"{{{{ '' if 'banana' not in c else '{PAYLOAD}' }}}}"
+    for body in (elif_, inline):
+        assert len(hu111(loop(base + body))) == 1
+    both = f"{{% if 'banana' in c and 'x' not in c %}}{PAYLOAD}{{% endif %}}"
+    assert len(hu111(loop(base + both))) == 1

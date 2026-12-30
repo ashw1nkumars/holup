@@ -106,7 +106,8 @@ TRIGGER = _r(
     "The template tests whether the user's text contains or equals a fixed string and, if so, "
     "adds literal text of its own. That is the shape of a trigger-based prompt injection. The "
     "text is followed through variables, namespace attributes, loops, macro arguments, filters "
-    "and string methods, so copying it into a variable first does not hide the test.",
+    "and string methods, so copying it into a variable first does not hide the test. For a "
+    "negated test (not in, !=) the else branch is the one that needs the trigger.",
 )
 INVISIBLE = _r(
     "HU112",
