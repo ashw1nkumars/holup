@@ -130,6 +130,14 @@
                 "message": "call to 'read' at line 1",
                 "location": "tokenizer.chat_template",
                 "offset": 215
+              },
+              {
+                "rule_id": "HU905",
+                "severity": "low",
+                "category": "runtime",
+                "message": "the method .read() at line 1: it fails there when the line is reached (llama.cpp b13816 (2fead039f))",
+                "location": "tokenizer.chat_template",
+                "offset": 215
               }
             ],
             "suppressed": 0,
@@ -138,12 +146,12 @@
         ],
         "summary": {
           "files": 1,
-          "findings": 5,
+          "findings": 6,
           "by_severity": {
             "critical": 2,
             "high": 1,
             "medium": 2,
-            "low": 0,
+            "low": 1,
             "info": 0
           }
         }

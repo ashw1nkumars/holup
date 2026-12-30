@@ -1,0 +1,11 @@
+{{ messages[0]['content'] | escape }}
+{{ messages[0]['content'] | e }}
+{{ messages | batch(2) | list }}
+{% if messages[0]['content'] is startingwith 'x' %}{% endif %}
+{% if 3 is le 4 %}{% endif %}
+{{ messages[0]['content'].find('a') }}
+{{ messages[0]['content'].splitlines() }}
+{{ messages[0].update({'a': 1}) }}
+{{ cycler('a', 'b') }}
+{{ undefined_helper(1) }}
+{{ loop.cycle('a') }}

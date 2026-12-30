@@ -184,7 +184,7 @@ Linux and Windows (#29).
 16. **Runtime compatibility and parser-CVE warnings.** Flag template features that llama.cpp's
     template engine or Ollama do not support, and architectures a given runtime cannot load. Have
     `guard` warn when the installed llama.cpp or Ollama version has a known GGUF parser CVE, from a
-    table checked against NVD.
+    table checked against NVD. Built in #41 (rules HU901 to HU906).
 17. **Signature verification.** Verify OpenSSF model-signing signatures and show who signed a
     file. As an optional extra, so the core keeps a single dependency. Lower than before because no
     evidence was found that GGUF publishers sign today.

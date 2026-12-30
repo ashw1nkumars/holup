@@ -67,6 +67,7 @@ describe("checksFor", () => {
       "consistency",
       "metadata",
       "payload",
+      "runtime",
       "structure",
       "tokenizer",
     ]);

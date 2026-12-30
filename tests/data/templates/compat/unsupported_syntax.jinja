@@ -1,0 +1,6 @@
+{% do messages.append({'role': 'user'}) %}
+{% with x = 1 %}{{ x ** 2 }}{% endwith %}
+{% for m in messages recursive %}{{ loop(m['children']) }}{% endfor %}
+{% raw %}{{ kept }}{% endraw %}
+{% autoescape true %}{{ messages }}{% endautoescape %}
+{% block head %}{% endblock %}

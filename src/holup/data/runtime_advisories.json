@@ -1,0 +1,161 @@
+{
+ "format": 1,
+ "checked": "2026-12-30",
+ "note": "GGUF and model-loading vulnerabilities in llama.cpp and Ollama, each read from NVD or the project's own GitHub security advisory on the date in 'checked'. llama.cpp versions are build numbers (b5662); Ollama versions are semver. 'fixed' is the first build that is not affected; 'last_affected' is the last affected version when no fix is recorded. Severity is the GitHub advisory rating. Out of scope: RPC-server, API-only and tokenizer-input bugs.",
+ "advisories": [
+  {
+   "id": "CVE-2024-32878",
+   "runtime": "llama.cpp",
+   "severity": "high",
+   "introduced": "b2715",
+   "fixed": "b2740",
+   "last_affected": null,
+   "summary": "Uninitialized heap variable freed in gguf_init_from_file: a crafted GGUF crashes the loader and may allow code execution.",
+   "url": "https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-p5mv-gjc5-mwqv",
+   "source": "GitHub security advisory GHSA-p5mv-gjc5-mwqv, NVD"
+  },
+  {
+   "id": "CVE-2024-41130",
+   "runtime": "llama.cpp",
+   "severity": "medium",
+   "introduced": null,
+   "fixed": "b3427",
+   "last_affected": null,
+   "summary": "Null pointer dereference in gguf_init_from_file: a crafted GGUF crashes the loader.",
+   "url": "https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-49q7-2jmh-92fp",
+   "source": "GitHub security advisory GHSA-49q7-2jmh-92fp, NVD"
+  },
+  {
+   "id": "CVE-2025-49847",
+   "runtime": "llama.cpp",
+   "severity": "high",
+   "introduced": null,
+   "fixed": "b5662",
+   "last_affected": null,
+   "summary": "Heap buffer overflow while loading a GGUF vocabulary (token length cast in token_to_piece): memory corruption from a crafted model.",
+   "url": "https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-8wwf-w4qm-gpqr",
+   "source": "GitHub security advisory GHSA-8wwf-w4qm-gpqr, NVD"
+  },
+  {
+   "id": "GHSA-g4cc-763q-h9h6",
+   "runtime": "llama.cpp",
+   "severity": "medium",
+   "introduced": null,
+   "fixed": "b5649",
+   "last_affected": null,
+   "summary": "Heap over-read after loading a GGUF whose vocabulary is smaller than its special-token ids: llama-cli crashes.",
+   "url": "https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-g4cc-763q-h9h6",
+   "source": "GitHub security advisory GHSA-g4cc-763q-h9h6"
+  },
+  {
+   "id": "CVE-2025-53630",
+   "runtime": "llama.cpp",
+   "severity": "high",
+   "introduced": null,
+   "fixed": "b5854",
+   "last_affected": null,
+   "summary": "Integer overflow in the GGUF parser's tensor size calculation: heap out-of-bounds read and write.",
+   "url": "https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-vgg9-87g3-85w8",
+   "source": "GitHub security advisory GHSA-vgg9-87g3-85w8, NVD"
+  },
+  {
+   "id": "CVE-2026-33298",
+   "runtime": "llama.cpp",
+   "severity": "high",
+   "introduced": null,
+   "fixed": "b7824",
+   "last_affected": null,
+   "summary": "Integer overflow in ggml_nbytes for crafted GGUF tensor dimensions: heap buffer overflow.",
+   "url": "https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-96jg-mvhq-q7q7",
+   "source": "GitHub security advisory GHSA-96jg-mvhq-q7q7, NVD"
+  },
+  {
+   "id": "CVE-2026-27940",
+   "runtime": "llama.cpp",
+   "severity": "high",
+   "introduced": null,
+   "fixed": "b8146",
+   "last_affected": null,
+   "summary": "Integer overflow in gguf_init_from_file_impl (a bypass of the CVE-2025-53630 fix): undersized heap allocation and overflow.",
+   "url": "https://github.com/ggml-org/llama.cpp/security/advisories/GHSA-3p4r-fq3f-q74v",
+   "source": "GitHub security advisory GHSA-3p4r-fq3f-q74v, NVD"
+  },
+  {
+   "id": "CVE-2024-39720",
+   "runtime": "ollama",
+   "severity": "high",
+   "introduced": null,
+   "fixed": "0.1.46",
+   "last_affected": null,
+   "summary": "A 4-byte malformed GGUF sent to the model create route crashes the server (segmentation fault).",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-39720",
+   "source": "NVD"
+  },
+  {
+   "id": "CVE-2024-8063",
+   "runtime": "ollama",
+   "severity": "high",
+   "introduced": null,
+   "fixed": null,
+   "last_affected": "0.3.3",
+   "summary": "Division by zero when importing a GGUF with a crafted block_count type: the server crashes.",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-8063",
+   "source": "NVD"
+  },
+  {
+   "id": "CVE-2024-12055",
+   "runtime": "ollama",
+   "severity": "high",
+   "introduced": null,
+   "fixed": null,
+   "last_affected": "0.3.14",
+   "summary": "Out-of-bounds read in the GGUF reader (gguf.go) on a crafted model: the server crashes.",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2024-12055",
+   "source": "NVD"
+  },
+  {
+   "id": "CVE-2025-0312",
+   "runtime": "ollama",
+   "severity": "high",
+   "introduced": null,
+   "fixed": null,
+   "last_affected": "0.3.14",
+   "summary": "Null pointer dereference when creating a model from a crafted GGUF: the server crashes.",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-0312",
+   "source": "NVD"
+  },
+  {
+   "id": "CVE-2025-0315",
+   "runtime": "ollama",
+   "severity": "high",
+   "introduced": null,
+   "fixed": null,
+   "last_affected": "0.3.14",
+   "summary": "A crafted GGUF makes the server allocate unlimited memory on create.",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-0315",
+   "source": "NVD"
+  },
+  {
+   "id": "CVE-2025-0317",
+   "runtime": "ollama",
+   "severity": "high",
+   "introduced": null,
+   "fixed": null,
+   "last_affected": "0.3.14",
+   "summary": "Division by zero in ggufPadding on a crafted GGUF: the server crashes.",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2025-0317",
+   "source": "NVD"
+  },
+  {
+   "id": "CVE-2026-7482",
+   "runtime": "ollama",
+   "severity": "high",
+   "introduced": null,
+   "fixed": "0.17.1",
+   "last_affected": null,
+   "summary": "Heap out-of-bounds read in the GGUF loader during create and quantize: leaked memory can include secrets.",
+   "url": "https://nvd.nist.gov/vuln/detail/CVE-2026-7482",
+   "source": "NVD"
+  }
+ ]
+}
