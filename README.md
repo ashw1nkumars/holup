@@ -449,7 +449,7 @@ the raw bytes with bulk slicing and byte tables instead of decoding values. A qu
 tested through its half-precision scale fields only, read at the block stride, because every
 weight in a block is its integer times that scale. Memory is bounded (256 KiB chunks) and
 progress is shown on a terminal as for `verify`. On the 7.45 GB Qwen3.5-9B Q6_K file a full scan
-takes a few seconds on a warm disk cache (about 2 to 3 GB/s here), and a cold disk is limited by the
+takes 2 to 4 seconds on a warm disk cache (3 to 4 GB/s here, 66 MB peak memory), and a cold disk is limited by the
 disk. `--weights-sample PERCENT` reads evenly spaced 1 MiB pieces of each tensor larger than
 4 MiB, always including the first and last, and smaller tensors in full. The trade-off: a
 sample misses damage that sits only in an unread piece, and "all zero" then means all zero in
