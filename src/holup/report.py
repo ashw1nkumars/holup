@@ -10,6 +10,7 @@ from holup.engine import ScanResult
 from holup.findings import Finding, Severity
 from holup.remote import human_size, is_remote
 from holup.rules import ALL_RULES
+from holup.stores import is_store
 from holup.textutil import printable
 
 SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -100,7 +101,7 @@ def render_json(results: list[ScanResult]) -> str:
 
 
 def _uri(path: str) -> str:
-    if is_remote(path):
+    if is_remote(path) or is_store(path):
         return path
     target = Path(path)
     if target.is_absolute():
