@@ -187,7 +187,8 @@ Linux and Windows (#29).
     table checked against NVD.
 17. **Signature verification.** Verify OpenSSF model-signing signatures and show who signed a
     file. As an optional extra, so the core keeps a single dependency. Lower than before because no
-    evidence was found that GGUF publishers sign today.
+    evidence was found that GGUF publishers sign today. Built (rules HU811 to HU817): `holup
+    verify-signature`, a scan check for `model.sig`, and a `[policy.signature]` table.
 18. **More report formats.** GitLab SAST, JUnit XML, a Markdown summary for pull requests, JSON
     Lines, and an SPDX 3 AI-profile document next to the CycloneDX ML-BOM.
 19. **Adapters and projectors.** First-class support for LoRA adapter GGUFs (checked against the

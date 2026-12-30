@@ -15,6 +15,7 @@ holup carve model.gguf --output carved/       # write hidden executables or arch
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup verify-signature model.gguf --public-key key.pub   # check an OpenSSF model signing signature
 holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
 holup baseline create . --output holup-baseline.json   # then \`scan --baseline\` fails only on new findings
 holup policy init --output holup.toml         # write a starter policy; \`holup policy check\` validates it

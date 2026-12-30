@@ -2,6 +2,37 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Signature verification for OpenSSF model signing (the `model-signing` format). New command
+  `holup verify-signature PATH [--signature FILE]` verifies a signature for one GGUF file or a
+  model directory against a public key (`--public-key`), trusted certificates
+  (`--certificate-chain`) or a Sigstore identity (`--identity` with `--issuer`, `--trust-config`,
+  `--staging`), and prints who signed it and every covered file with its digest. SHA-256, BLAKE2
+  and BLAKE3, whole-file and sharded signatures are supported. Exit codes: `0` verified, `1` does
+  not verify or does not match, `2` usage error, unreadable signature or missing extra. A separate
+  command from `holup verify`, which compares a hash.
+- The check needs the new optional extra: `pip install 'holup[signing]'` (the `model-signing`
+  package from the Sigstore authors, plus `certifi` and `pyopenssl`, which it imports without
+  declaring in 1.1.1). It is imported only when a signature is checked, so `jinja2` stays holup's
+  only runtime dependency. Without the extra the commands say how to install it and exit `2`.
+  Key and certificate checks are offline; Sigstore verification fetches its trust root.
+- New category `signature` with rules `HU811` to `HU817`. `holup scan` looks for the conventional
+  `model.sig` next to each local file: `HU811` valid (info), `HU812` does not verify (critical),
+  `HU813` file differs from what was signed (critical), `HU814` file not listed, or other files of
+  a signed directory changed (high), `HU815` present but not checked (low), `HU816` required
+  signature missing (high), `HU817` unreadable signature (medium).
+- Policy table `[policy.signature]` with `public-key`, `certificate-chain`, `identity` and
+  `issuer` (exactly one method), `trust-config`, `staging` and `require`. A policy that asks for
+  verification when the extra is missing is an error, not a pass.
+
+### Changed
+
+- CI installs the signing extra with the dev dependencies and fails if its tests are skipped. A new
+  `core` job runs the suite without the extra.
+
 ## 0.3.0
 
 The five features a market check put next (payload carving, agent-command template rules, sanitize,

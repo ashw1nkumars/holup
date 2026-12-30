@@ -103,6 +103,15 @@ describe("checksFor", () => {
       passed: false,
     });
   });
+  it("shows the signature check only when the report has signature findings", () => {
+    const signature: Finding = { ...find("critical"), rule_id: "HU813", category: "signature" };
+    expect(checksFor([], catalog).some((c) => c.category === "signature")).toBe(false);
+    const checks = checksFor([signature], catalog);
+    expect(checks.find((c) => c.category === "signature")).toMatchObject({
+      count: 1,
+      passed: false,
+    });
+  });
   it("shows the policy check only when the report has policy findings", () => {
     const policy: Finding = { ...find("high"), rule_id: "HU601", category: "policy" };
     expect(checksFor([], catalog).some((c) => c.category === "policy")).toBe(false);
