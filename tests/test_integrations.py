@@ -1,3 +1,5 @@
+import os
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -37,7 +39,7 @@ def test_pre_commit_hook_definition_runs_the_scan_command() -> None:
 def test_action_declares_its_inputs_and_runs_in_a_shell() -> None:
     action = yaml.safe_load((ROOT / "action.yml").read_text())
     assert action["runs"]["using"] == "composite"
-    assert {"paths", "fail-on", "ignore-file", "sarif-file"} <= set(action["inputs"])
+    assert {"paths", "fail-on", "ignore-file", "sarif-file", "policy"} <= set(action["inputs"])
     steps = action["runs"]["steps"]
     assert all("shell" in step for step in steps if "run" in step)
 
@@ -57,3 +59,62 @@ def test_output_flag_writes_a_report_file(tmp_path, capsys) -> None:
     assert capsys.readouterr().out == ""
     assert main(["scan", str(model), "--output", str(tmp_path / "no" / "dir" / "r.txt")]) == 2
     capsys.readouterr()
+
+
+def _run_action_script(tmp_path, **env) -> list[list[str]]:
+    """Run the action's scan step with a stub `holup` that records its arguments."""
+    action = yaml.safe_load((ROOT / "action.yml").read_text())
+    script = next(s["run"] for s in action["runs"]["steps"] if s.get("name") == "Scan")
+    if subprocess.run(["bash", "-c", "type mapfile"], capture_output=True).returncode:
+        # macOS ships bash 3.2, which has no mapfile; only the one-path case is tested then.
+        script = script.replace('mapfile -t paths <<< "$INPUT_PATHS"', 'paths=("$INPUT_PATHS")')
+    stub = tmp_path / "bin" / "holup"
+    stub.parent.mkdir()
+    stub.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\n')
+    stub.chmod(0o755)
+    calls = tmp_path / "calls.txt"
+    base = {
+        "PATH": f"{stub.parent}:{os.environ['PATH']}",
+        "CALLS": str(calls),
+        "INPUT_PATHS": "models",
+        "INPUT_FAIL_ON": "",
+        "INPUT_IGNORE_FILE": "",
+        "INPUT_SARIF_FILE": "",
+        "INPUT_POLICY": "",
+    }
+    subprocess.run(["bash", "-c", script], env=base | env, check=True)
+    return [line.split() for line in calls.read_text().splitlines()]
+
+
+def test_action_policy_input_becomes_the_policy_flag(tmp_path) -> None:
+    (call,) = _run_action_script(tmp_path, INPUT_POLICY="policies/team.toml")
+    assert call == ["scan", "models", "--policy", "policies/team.toml"]
+
+
+def test_action_without_a_policy_or_fail_on_passes_neither(tmp_path) -> None:
+    (call,) = _run_action_script(tmp_path)
+    assert call == ["scan", "models"]
+
+
+def test_action_fail_on_input_still_wins_over_the_policy(tmp_path) -> None:
+    (call,) = _run_action_script(tmp_path, INPUT_FAIL_ON="high", INPUT_POLICY="p.toml")
+    assert call == ["scan", "models", "--policy", "p.toml", "--fail-on", "high"]
+
+
+def test_action_sarif_run_does_not_fail_and_carries_the_policy(tmp_path) -> None:
+    first, second = _run_action_script(
+        tmp_path, INPUT_POLICY="p.toml", INPUT_SARIF_FILE="out.sarif", INPUT_FAIL_ON="low"
+    )
+    assert first == [
+        "scan",
+        "models",
+        "--policy",
+        "p.toml",
+        "--format",
+        "sarif",
+        "--fail-on",
+        "none",
+        "--output",
+        "out.sarif",
+    ]
+    assert second[-2:] == ["--fail-on", "low"] and "--policy" in second
