@@ -449,7 +449,8 @@ did not write, so they should not change under you.
   work on a hostile template, and reads the template without running it, so it cannot tell
   whether a branch is reachable.
 - Big-endian files are detected but not parsed. GGUF version 1 is reported, not parsed.
-- No detection rates are claimed, because none were measured.
+- No detection rates are claimed, because none were measured. False positives on popular
+  models were measured, and the results are in [docs/corpus.md](docs/corpus.md).
 
 Treat the file as untrusted until you have a reason not to. holup reads it, it does not run it.
 

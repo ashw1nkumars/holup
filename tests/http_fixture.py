@@ -6,7 +6,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 TOKEN_HEADER = "Authorization"
 
@@ -35,6 +35,8 @@ class Server:
     )  # "org/repo/name" files the Hub lists without lfs
     blobs_status: int | None = None  # fail ?blobs=true listings with this status
     blob_patch: dict[str, dict] = field(default_factory=dict)  # "org/repo/name" -> entry overrides
+    listing: list[list[dict]] = field(default_factory=list)  # pages of /api/models
+    flaky: dict[str, int] = field(default_factory=dict)  # path prefix -> 429s left to send
     hits: list[Hit] = field(default_factory=list)
     etag_counter: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -109,6 +111,15 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
                 )
             )
             self.query = parts.query
+            with state.lock:
+                limited = next(
+                    (k for k, n in state.flaky.items() if n > 0 and path.startswith(k)), None
+                )
+                if limited:
+                    state.flaky[limited] -= 1
+            if limited:
+                self.send(429, b"slow down", {"Retry-After": "0"})
+                return
             self.route(path)
 
         def route(self, path: str) -> None:
@@ -144,7 +155,20 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
             else:
                 self.send(404, b"missing")
 
+        def models(self) -> None:
+            query = parse_qs(self.query)
+            index = int(query.get("cursor", ["0"])[0])
+            headers = {"Content-Type": "application/json"}
+            if index + 1 < len(state.listing):
+                more = f"{state.base}/api/models?filter=gguf&cursor={index + 1}"
+                headers["Link"] = f'<{more}>; rel="next"'
+            page = state.listing[index] if index < len(state.listing) else []
+            self.send(200, json.dumps(page).encode(), headers)
+
         def api(self, rest: str) -> None:
+            if rest == "models":
+                self.models()
+                return
             card = re.fullmatch(r"models/([^/]+)/([^/]+)", rest)
             if card:
                 body = state.cards.get("/".join(card.groups()))
