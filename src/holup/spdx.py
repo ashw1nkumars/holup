@@ -30,6 +30,7 @@ from holup.cardcheck import base_card
 from holup.cards import Card
 from holup.engine import ScanResult
 from holup.licenses import spdx_id
+from holup.lineage import CYCLE, UNRESOLVED, Lineage, Node
 
 SPEC_VERSION = "3.0.1"
 CONTEXT = f"https://spdx.org/rdf/{SPEC_VERSION}/spdx-context.jsonld"
@@ -148,6 +149,8 @@ def _add_card_license(graph: _Graph, package: str, card: Card, name: str) -> Non
 
 def _base_models(graph: _Graph, package: str, result: ScanResult) -> None:
     ids: list[str] = []
+    matched: dict[int, str] = {}  # index of a root parent in the lineage -> its element
+    lineage = result.lineage if result.lineage is not None and result.lineage.resolved else None
     for n, base in _indexed(result.gguf, "base_model").items():
         name = base["name"] or base["repo_url"] or base["url"]
         if not name:
@@ -177,9 +180,68 @@ def _base_models(graph: _Graph, package: str, result: ScanResult) -> None:
         if card is not None:
             short = package.rsplit("/", 1)[-1]
             _add_card_license(graph, base_id, card, f"{short}/base-{n}-license-rel")
+        if lineage is not None:
+            url = (base["repo_url"] or "").lower().rstrip("/")
+            for index, node in enumerate(lineage.root.parents):
+                if index not in matched and node.url and url.startswith(node.url.lower()):
+                    matched[index] = base_id
+                    break
+    if lineage is not None:
+        ids += _lineage_elements(graph, package, lineage, matched)
     if ids:
         short = package.rsplit("/", 1)[-1]
         graph.relationship(f"{short}/base-models", "descendantOf", package, ids)
+
+
+def _lineage_elements(
+    graph: _Graph, package: str, lineage: Lineage, matched: dict[int, str]
+) -> list[str]:
+    """Packages for the walked ancestry, linked by descendantOf. Returns the root's new parents."""
+    short = package.rsplit("/", 1)[-1]
+    counter = 0
+
+    def element(node: Node) -> str:
+        nonlocal counter
+        counter += 1
+        name = f"lineage-{counter}"
+        body: dict[str, object] = {
+            "type": "ai_AIPackage",
+            "spdxId": f"{package}/{name}",
+            "name": node.repo,
+            "software_primaryPurpose": "model",
+        }
+        if node.commit:
+            body["software_packageVersion"] = node.commit
+        if node.url:
+            body["externalRef"] = [_external_ref("vcs", node.url, "model card lineage")]
+        if node.status != "ok":
+            body["comment"] = f"lineage status: {node.status}"
+        found = graph.add(body)
+        if node.licenses:
+            _add_card_license(graph, found, node.card, f"{short}/{name}-license-rel")
+        return found
+
+    def link(node: Node, own: str) -> None:
+        kept = [p for p in node.parents if p.status not in (CYCLE, UNRESOLVED)]
+        ids = [element(p) for p in kept]
+        for parent, parent_id in zip(kept, ids, strict=True):
+            link(parent, parent_id)
+        if ids and node is not lineage.root:
+            graph.relationship(
+                f"{short}/{own.rsplit('/', 1)[-1]}-ancestors", "descendantOf", own, ids
+            )
+
+    new: list[str] = []
+    for index, node in enumerate(lineage.root.parents):
+        if node.status in (CYCLE, UNRESOLVED):
+            continue
+        if index in matched:
+            link(node, matched[index])
+        else:
+            own = element(node)
+            link(node, own)
+            new.append(own)
+    return new
 
 
 def _datasets(graph: _Graph, package: str, result: ScanResult) -> None:

@@ -68,12 +68,17 @@ PERMISSIVE = frozenset(
         "artistic-2.0",
         "ecl-2.0",
         "mit-0",
+        "openmdw-1.0",
+        "openmdw-1.1",
     }
 )
 _COPYLEFT = re.compile(
     r"(a|l)?gpl(-.*)?|mpl-.*|epl-.*|eupl-.*|osl-.*|cc-by-sa-.*|odbl|cdla-sharing-.*|gfdl.*"
 )
-_NONCOMMERCIAL = re.compile(r"cc-by-nc.*|.*-nc(-.*)?|.*non-?commercial.*|.*research.*")
+_NONCOMMERCIAL = re.compile(
+    r"cc-by-nc.*|.*-nc(-.*)?|.*non-?commercial.*|.*research.*|polyform-.*|bsl-1\.1|busl-1\.1"
+    r"|sspl-.*|elastic-.*"
+)
 _NAMED_FAMILIES = (
     (re.compile(r"llama-?(\d(?:\.\d+)?)(?!\d)"), "llama{}"),
     (re.compile(r"llama-?4"), "llama4"),

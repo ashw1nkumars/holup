@@ -22,6 +22,11 @@ def no_hf_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None
     monkeypatch.setenv("HF_HOME", str(home / "hf"))
 
 
+@pytest.fixture(autouse=True)
+def no_card_pause(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("holup.cards.DEFAULT_PAUSE", 0.0)
+
+
 @pytest.fixture
 def server(monkeypatch: pytest.MonkeyPatch) -> Iterator[http_fixture.Server]:
     state, httpd = http_fixture.start()

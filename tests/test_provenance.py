@@ -67,6 +67,7 @@ def write(work, data: bytes, name: str = "m.gguf") -> str:
 
 def upstream(server, files: dict[str, str], org="Qwen", repo="Base", rev="main") -> str:
     server.add_repo(org, repo, {n: t.encode() for n, t in files.items()}, rev)
+    server.cards[f"{org}/{repo}"] = b'{"cardData": {"license": "mit"}}'  # a readable card
     return f"hf://{org}/{repo}"
 
 

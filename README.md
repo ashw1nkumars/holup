@@ -58,6 +58,7 @@ holup carve model.gguf --output carved/       # write hidden executables or arch
 holup scan model.gguf --weights               # also read the tensors: NaN or infinite values and scales, zeroed tensors
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
+holup lineage hf://ORG/REPO                  # base-model chain, fine-tunes and merges, license at each step
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
 holup verify-signature model.gguf --public-key key.pub   # check an OpenSSF model signing signature
 holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
@@ -508,6 +509,43 @@ holup bom model.gguf --online                 # base model licenses in the BOM
 
 A cross-check reads cards that anyone can edit, so a match is not proof of the real license. It
 finds files whose own claims disagree with what their publisher wrote next to them.
+
+### Lineage
+
+`holup lineage TARGET...` walks the base-model chain of a quant: from the file's
+`general.base_model.N` metadata and its repository's card up through each parent's card, to a
+model with no base. It shows a tree (a merge has several parents) with the relation the card
+states (`quantized`, `finetune`, `merge`, `adapter`), the normalized license and whether the
+card is gated or unavailable at every step.
+
+```
+holup lineage hf://ORG/REPO                   # the first GGUF of each repository
+holup lineage model.gguf --online             # a local file, bases from its metadata
+holup lineage model.gguf --upstream hf://ORG/REPO   # name the first parent yourself
+holup lineage hf://ORG/REPO --format json --max-depth 4 --max-requests 20
+holup bom hf://ORG/REPO/model-Q4_K_M.gguf     # the BOM carries the whole ancestry
+```
+
+- Rules `HU216` to `HU219` (category `metadata`) report problems along the chain only; the file
+  against its own base model stays with `HU209` to `HU215`. A license that becomes more permissive
+  between two ancestors, or between the file's repository and an ancestor more than one step up
+  (`HU216`, medium; ancestors without a license are skipped, not trusted), a loop in the chain
+  (`HU217`), ancestors whose cards cannot be read, gated or missing (`HU218`, one finding that
+  lists them) and a merge whose parents carry licenses that cannot both be met (`HU219`:
+  copyleft with a restricted license, or two different custom licenses). They run in `scan` for
+  `hf://` targets and with `--online` or `--upstream`, like the card cross-check.
+- Network use is bounded: at most 6 steps up (`--max-depth`), 32 card requests per run
+  (`--max-requests`), 64 nodes, a short pause between requests, and one request per repository
+  per run. A model reached by two paths is fetched once and listed once with its ancestry. The
+  walk stops at a repeated repository, a card that cannot be read, a rate limit from the Hub and
+  the limits above; a note says which. A gated repository whose card is public is followed.
+- A model name that appears in the file's metadata and also further up the chain through its
+  card is shown once, on the longer path.
+- `holup bom` (CycloneDX and SPDX) nests the walked ancestry in `pedigree.ancestors` and adds a
+  `descendantOf` relationship per step, with each model's license and relation.
+
+Cards are written by their publishers and Hub tags are derived from them, so the chain is what
+the publishers claim, not proof of how a model was made.
 
 ### Known-bad list
 
