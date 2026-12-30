@@ -9,6 +9,7 @@ from holup.rules import (
     payload,
     policy,
     provenance,
+    runtime,
     signature,
     store,
     structure,
@@ -29,6 +30,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + intel.RULES
     + signature.RULES
     + store.RULES
+    + runtime.RULES
     + policy.RULES
 )
 CHECKS: tuple[Check, ...] = (
@@ -37,6 +39,7 @@ CHECKS: tuple[Check, ...] = (
     metadata.check,
     consistency.check,
     tokenizer.check,
+    runtime.check,
 )
 
 

@@ -6,6 +6,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
+  `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
+  `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF
+  parser advisories that apply. `--format json`, `--fail-on` and the policy's `fail-on` and
+  `severity` table work as for `scan`. Output with no readable version is "version unknown".
+- `holup guard` probes the llama.cpp or Ollama program it wraps and warns about known advisories.
+  It refuses (exit 3) only when `--fail-on` or the policy's `fail-on` is set and an advisory
+  reaches it.
+- New category `runtime`, rules `HU901` (llama.cpp advisory), `HU902` (Ollama advisory), `HU903`
+  (version unknown), `HU904` (chat template syntax that llama.cpp's template engine cannot parse),
+  `HU905` (a filter, test, method or function it lacks) and `HU906` (a `general.architecture` it
+  does not list). `HU904` to `HU906` run in every scan, against a table read from the llama.cpp
+  source at one recorded commit (`scripts/make_llamacpp_compat.py`).
+- `src/holup/data/runtime_advisories.json`: 14 advisories (7 llama.cpp, 7 Ollama), each checked
+  against NVD or the project's own advisory, with the date of the last check.
 - More scan report formats: `holup scan --format gitlab` (GitLab SAST report 15.2.5, with a stable
   `id` and primary identifier per finding), `junit` (JUnit XML, one `testsuite` per file and one
   `testcase` per finding, a `failure` at or above `--fail-on`), `markdown` (a verdict, a table of

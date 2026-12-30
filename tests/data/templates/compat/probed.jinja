@@ -1,0 +1,4 @@
+{%- if ts.strftime is defined -%}{{ ts.strftime('%H') }}{%- endif -%}
+{%- if args is string -%}{%- set args = args | from_json -%}{%- endif -%}
+{%- if tts_norm_sub is defined -%}{{ tts_norm_sub(text, p, '') }}{%- endif -%}
+{{ messages }}

@@ -20,6 +20,7 @@ holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local file
 holup baseline create . --output holup-baseline.json   # then \`scan --baseline\` fails only on new findings
 holup policy init --output holup.toml         # write a starter policy; \`holup policy check\` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
+holup runtimes                                # llama.cpp and Ollama on this machine, with known GGUF parser advisories
 holup rules                                   # the rule catalog; \`holup rules HU111\` explains one`;
 
 const PRE_COMMIT = `repos:

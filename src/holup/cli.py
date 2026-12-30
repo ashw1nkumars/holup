@@ -74,6 +74,13 @@ from holup.remote import (
 from holup.report import FORMATS, render
 from holup.rules import ALL_RULES, rule_by_id
 from holup.rules.template import extract_templates
+from holup.runtimes import (
+    find_runtimes,
+    load_advisories,
+    render_text,
+    runtime_findings,
+    to_dict,
+)
 from holup.stores import (
     STORES,
     StoreItem,
@@ -534,6 +541,30 @@ def build_parser() -> argparse.ArgumentParser:
     init = policy_sub.add_parser("init", help="print a commented starter policy")
     init.add_argument("--output", help="write to this file; refuses to overwrite it")
 
+    runtimes = sub.add_parser(
+        "runtimes",
+        help="list the llama.cpp and Ollama programs on this machine and their known advisories",
+        description="Find llama.cpp programs (llama, llama-server, llama-cli, ...) and Ollama on "
+        "PATH, read each version by running `PROGRAM --version` (nothing else is run, with a "
+        "short timeout) and print the GGUF parser advisories that apply (rules HU901 to HU903). "
+        "Exit 1 when one is at or above --fail-on.",
+    )
+    runtimes.add_argument("--format", choices=("text", "json"), default="text")
+    runtimes.add_argument(
+        "--search",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="also look in this directory, for example a llama.cpp build/bin (repeatable)",
+    )
+    runtimes.add_argument(
+        "--fail-on",
+        metavar="SEVERITY",
+        help="exit 1 when an advisory is at or above this severity: info, low, medium, high, "
+        "critical or none (default: the policy's fail-on, else medium)",
+    )
+    _add_policy_flags(runtimes)
+
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
     rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
@@ -826,7 +857,11 @@ def _print_templates(result: ScanResult, show: bool) -> None:
         return
     for key, source, _ in templates:
         print(f"{key}: {len(source)} characters")
-        found = [f for f in result.findings if f.category == "chat-template" and f.location == key]
+        found = [
+            f
+            for f in result.findings
+            if f.category in ("chat-template", "runtime") and f.location == key
+        ]
         for finding in sorted(found, key=lambda f: -f.severity):
             print(_finding_line(finding))
         if not found:
@@ -1353,6 +1388,32 @@ def _cmd_rules(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_runtimes(args: argparse.Namespace) -> int:
+    try:
+        if args.fail_on is not None and args.fail_on.lower() != "none":
+            Severity.parse(args.fail_on)
+        policy = _load_policy(args)
+    except (ValueError, OSError) as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    table = load_advisories()
+    found = find_runtimes(args.search)
+    if args.format == "json":
+        sys.stdout.write(json.dumps(to_dict(found, table), indent=2, ensure_ascii=True) + "\n")
+    else:
+        sys.stdout.write(render_text(found, table))
+    word = args.fail_on
+    if word is None and policy is not None:
+        word = policy.fail_on
+    word = (word or "medium").lower()
+    if word == "none":
+        return EXIT_OK
+    threshold = Severity.parse(word)
+    levels = policy.severity if policy is not None else {}
+    failed = any(f.severity >= threshold for r in found for f in runtime_findings(r, levels))
+    return EXIT_FINDINGS if failed else EXIT_OK
+
+
 def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
     command: list[str] | None = args.guard_command
     if not command:
@@ -1412,6 +1473,7 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "stores": _cmd_stores,
         "policy": _cmd_policy,
         "rules": _cmd_rules,
+        "runtimes": _cmd_runtimes,
     }
     handler = handlers.get(args.command)
     if handler is None:

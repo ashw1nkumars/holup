@@ -60,6 +60,7 @@ holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local file
 holup baseline create . --output holup-baseline.json   # then `scan --baseline` fails only on new findings
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
+holup runtimes                                # llama.cpp and Ollama on this machine, with known GGUF parser advisories
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
@@ -95,6 +96,42 @@ alias llama-server='holup guard -- llama-server'
 - `-hf` is matched to the repository's files before llama.cpp fetches them, so a bad file is never
   downloaded. The scan reads headers only: it does not cover the weights, or an `mmproj` file
   llama.cpp adds on its own.
+
+### Runtime advisories and compatibility
+
+GGUF parsers have had real vulnerabilities, so a clean scan does not help if the program that
+loads the file is old. `holup runtimes` finds the llama.cpp programs (`llama`, `llama-server`,
+`llama-cli`, `llama-run`, `llama-mtmd-cli`) and Ollama on `PATH`, reads each version by running
+`PROGRAM --version` with a 5 second timeout (nothing else is ever run), and prints the advisories
+that apply (rules `HU901` to `HU903`, category `runtime`).
+
+```
+holup runtimes                       # exit 1 when an advisory is at or above medium (--fail-on)
+holup runtimes --search ~/llama.cpp/build/bin --format json
+holup guard --fail-on high -- llama-server -m model.gguf   # refuse to start an affected llama.cpp
+```
+
+- The table is `src/holup/data/runtime_advisories.json`: CVEs and GitHub security advisories for
+  llama.cpp (build numbers, `b5662`) and Ollama (semver) about GGUF and model loading, each read
+  from NVD or the project's own advisory, with the date the table was last checked. RPC-server,
+  API-only and tokenizer-input bugs are out of scope. Output that holds no version is reported as
+  `HU903` (version unknown), never an error. Ollama's `--version` also asks the local server;
+  when none answers, the client's version is used.
+- `holup guard` probes the program it wraps when that program is a llama.cpp program or `ollama`,
+  and warns on stderr. It refuses (exit `3`) only when you set a threshold that the advisory
+  reaches: `--fail-on` or the policy's `fail-on`. Rule severities can be changed or turned off in
+  the policy's `severity` table like any other rule. Advisories do not go through ignore files or
+  baselines, which are about files.
+- In every scan, `HU904` to `HU906` compare the file with what llama.cpp accepts, read from its
+  source at one recorded commit (`src/holup/data/llamacpp_compat.json`, rebuilt by
+  `scripts/make_llamacpp_compat.py`). `HU904`: a chat template tag or operator llama.cpp's own
+  Jinja engine does not parse (`do`, `with`, `block`, `raw`, `**`, recursive loops), so
+  `llama-server --jinja` would not start with it. `HU905` (low): a filter, test, method or function
+  the engine lacks (`escape`, `str.find`, `dict.update`), unless the template probes for it with
+  `is defined`. `HU906` (info): a `general.architecture` the pinned llama.cpp does not list; a
+  newer build may know it. Only constructs confirmed in that source are reported, so a build older
+  or newer than the pinned commit can differ. Ollama uses another template engine and is not
+  covered.
 
 ### Python API
 

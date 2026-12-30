@@ -14,9 +14,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from holup.api import Report
+from holup.findings import Finding, Severity
 from holup.pipeline import Outcome, ScanSettings, quiet, run_scan
 from holup.remote import hf_files, is_remote, parse_hf
 from holup.report import render_text
+from holup.runtimes import Run, Runtime, check_command, run_version, runtime_findings
 from holup.stores import expand_store, is_store
 from holup.textutil import printable
 
@@ -300,6 +302,7 @@ def run_guard(
     dry_run: bool = False,
     execute: Execute = execute_command,
     env: Mapping[str, str] | None = None,
+    runtime_run: Run = run_version,
 ) -> int:
     """Scan what `command` will load, then run it or refuse. Returns the exit code."""
 
@@ -313,6 +316,12 @@ def run_guard(
     for note in found.notes:
         say(f"note: {note}")
 
+    runtime, runtime_found = _runtime(command, settings, env, runtime_run)
+    for finding in runtime_found:
+        label = "note" if finding.severity < Severity.LOW else "WARNING"
+        say(f"{label}: {finding.rule_id} {finding.message}")
+    runtime_blocked = _runtime_fails(runtime_found, runtime, settings)
+
     outcome = _scan(targets, settings, say) if targets else Outcome()
     report = Report(outcome, settings.fail_on, settings.policy)
     problems = report.errors + found.unscannable
@@ -325,6 +334,9 @@ def run_guard(
         decision, code, why = "blocked", EXIT_BLOCKED, "a model failed the scan"
         sys.stderr.write(render_text(outcome.results))
         say(f"blocked: {why}; the command was not run")
+    elif runtime_blocked:
+        decision, code, why = "blocked", EXIT_BLOCKED, "the runtime has a known advisory"
+        say(f"blocked: {why}; the command was not run (update it, or relax fail-on)")
     elif problems and not allow_unscanned:
         decision, code, why = "refused", EXIT_REFUSED, "a model could not be scanned"
         for problem in found.unscannable:
@@ -343,7 +355,7 @@ def run_guard(
             say(f"{len(report.files)} file(s) scanned, clean")
 
     if dry_run:
-        _print_plan(targets, found, decision, code, command)
+        _print_plan(targets, found, decision, code, command, runtime, runtime_found)
         return code
     if code:
         return code
@@ -354,10 +366,42 @@ def run_guard(
         return 127
 
 
+def _runtime(
+    command: Sequence[str],
+    settings: ScanSettings,
+    env: Mapping[str, str] | None,
+    run: Run,
+) -> tuple[Runtime | None, list[Finding]]:
+    """The llama.cpp or Ollama program the command starts, and its HU901 to HU903 findings."""
+    runtime = check_command(command, env, run)
+    if runtime is None:
+        return None, []
+    levels = settings.policy.severities_for(runtime.path) if settings.policy else {}
+    return runtime, runtime_findings(runtime, levels)
+
+
+def _runtime_fails(found: list[Finding], runtime: Runtime | None, settings: ScanSettings) -> bool:
+    """A runtime advisory blocks only when the user set a threshold: --fail-on, or the policy's
+    fail-on. Without one the advisory is a warning."""
+    word = settings.fail_on
+    if word is None and settings.policy is not None and runtime is not None:
+        word = settings.policy.fail_on_for(runtime.path)
+    if word is None or word.lower() == "none":
+        return False
+    threshold = Severity.parse(word)
+    return any(f.severity >= threshold for f in found)
+
+
 def _print_plan(
-    targets: list[Found], found: Discovery, decision: str, code: int, command: Sequence[str]
+    targets: list[Found],
+    found: Discovery,
+    decision: str,
+    code: int,
+    command: Sequence[str],
+    runtime: Runtime | None = None,
+    runtime_found: Sequence[Finding] = (),
 ) -> None:
-    print("holup guard: dry run, nothing was run")
+    print("holup guard: dry run, the command was not run")
     print("targets:")
     for target in targets:
         print(f"  {printable(target.spec, 300)}  ({target.source})")
@@ -365,6 +409,9 @@ def _print_plan(
         print(f"  not scannable: {problem}")
     if not targets and not found.unscannable:
         print("  (none)")
+    if runtime is not None:
+        count = len(runtime_found)
+        print(f"runtime: {runtime.name} {runtime.shown_version} ({count} finding(s))")
     suffix = f" (exit {code})" if code else ""
     print(f"decision: {decision}{suffix}")
     print(f"command: {shlex.join(command)}")
