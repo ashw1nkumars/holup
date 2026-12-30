@@ -6,6 +6,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- Windows: scan results and reports use forward slashes for local paths, so JSON, SARIF and
+  policy path globs match the same way on every OS.
+- Windows: output no longer crashes with `UnicodeEncodeError` on a console that cannot encode a
+  character in a report; such characters are written as escapes.
+- The llama.cpp cache is found at `%LOCALAPPDATA%\llama.cpp` on Windows and under
+  `$XDG_CACHE_HOME` on Linux, as llama.cpp itself places it.
+- The test suite and the Windows paths now run in CI on macOS and Windows.
 - Remote scans now find the Hugging Face token the way `huggingface_hub` does: `HF_TOKEN`,
   `HUGGING_FACE_HUB_TOKEN`, the file at `HF_TOKEN_PATH`, then `$HF_HOME/token`
   (`~/.cache/huggingface/token`, written by `hf auth login`). `HF_HUB_DISABLE_IMPLICIT_TOKEN`
