@@ -346,8 +346,8 @@
     "id": "HU215",
     "severity": "info",
     "category": "metadata",
-    "title": "GGUF declares no license but its card or base model does",
-    "rationale": "general.license is absent while the repository card or the base model's card names a license. Anyone reading only the file cannot tell how it may be used."
+    "title": "GGUF declares no license but its card or base model names a restrictive one",
+    "rationale": "general.license is absent while the repository card or the base model's card names a custom, non-commercial or copyleft license. Anyone reading only the file cannot tell how it may be used. A missing license in front of a permissive one is common and not reported."
   },
   {
     "id": "HU301",
