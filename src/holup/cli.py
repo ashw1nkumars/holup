@@ -8,6 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from holup import __version__
+from holup.adapters import describe
 from holup.baseline import (
     DEFAULT_FILE,
     Baseline,
@@ -30,6 +31,7 @@ from holup.guard import Execute, execute_command, run_guard
 from holup.ignore import IgnoreRules
 from holup.knownbad import KnownBad
 from holup.ollama import sha256_file
+from holup.pairing import plan
 from holup.pipeline import (
     Item,
     ScanSettings,
@@ -292,6 +294,21 @@ def build_parser() -> argparse.ArgumentParser:
     _add_target_args(scan)
     scan.add_argument("--format", choices=FORMATS, default="text")
     scan.add_argument("--output", help="write the report to this file instead of stdout")
+    scan.add_argument(
+        "--lora",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="a LoRA adapter to check against the one base model named as the target (repeat "
+        "for several); each file may be local, a URL or hf://",
+    )
+    scan.add_argument(
+        "--mmproj",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="a multimodal projector to check against the one base model named as the target",
+    )
     scan.add_argument(
         "--update-baseline",
         action="store_true",
@@ -615,6 +632,8 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
         value = g.get(key)
         if value is not None:
             print(f"{key}: {value}")
+    for line in describe(g):
+        print(line)
     types = Counter(
         GGML_TYPES[t.ggml_type].name if t.ggml_type in GGML_TYPES else "?" for t in g.tensors
     )
@@ -744,8 +763,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             size = human_size(item.size)
             print(f"holup: hashing {printable(item.display, 200)} ({size})", file=sys.stderr)
 
+    try:
+        targets, roles = plan(targets, args.lora, args.mmproj)
+    except ValueError as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
     settings = _scan_settings(args, policy, ignore, options, on_hash, baseline, known)
-    outcome = run_scan(targets, settings, report_failure)
+    outcome = run_scan(targets, settings, report_failure, roles)
     report = render(
         outcome.results,
         args.format,

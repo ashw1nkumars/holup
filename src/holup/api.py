@@ -6,7 +6,7 @@ holup.require_clean("model.gguf")   # raises holup.UnsafeModelError when it is n
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,6 +16,7 @@ from holup.findings import Severity
 from holup.gguf import Limits
 from holup.ignore import IgnoreRules
 from holup.knownbad import KnownBad
+from holup.pairing import plan
 from holup.pipeline import (
     Outcome,
     ScanSettings,
@@ -167,6 +168,8 @@ def _summary(report: Report) -> str:
 
 def check(
     *targets: str | Path,
+    lora: Sequence[str | Path] = (),
+    mmproj: Sequence[str | Path] = (),
     policy: Policy | str | Path | bool | None = None,
     fail_on: str | None = None,
     online: bool = False,
@@ -202,6 +205,9 @@ def check(
     SHA-256 values to flag, see `holup.knownbad`; `hash_files` also hashes local files in full
     to check its whole-file entries. A bad list raises ValueError.
 
+    `lora` and `mmproj` pair adapters and projectors with the one base model named as the target
+    (see `holup scan BASE --lora A --mmproj P`): their findings include the pair checks.
+
     Raises ValueError for unusable options (no targets, an unknown severity, a bad policy or
     ignore file or baseline, a bad `HF_ENDPOINT`) and OSError for an ignore file that cannot be
     read.
@@ -235,12 +241,15 @@ def check(
         by_magic=by_magic,
         verify_blobs=verify_blobs,
     )
-    outcome = run_scan([str(t) for t in targets], settings)
+    names, roles = plan([str(t) for t in targets], [str(x) for x in lora], [str(x) for x in mmproj])
+    outcome = run_scan(names, settings, roles=roles)
     return Report(outcome, fail_on, settings.policy)
 
 
 def require_clean(
     *targets: str | Path,
+    lora: Sequence[str | Path] = (),
+    mmproj: Sequence[str | Path] = (),
     policy: Policy | str | Path | bool | None = None,
     fail_on: str | None = None,
     online: bool = False,
@@ -262,6 +271,8 @@ def require_clean(
     """`check`, then raise UnsafeModelError (carrying the report) unless the report is ok."""
     report = check(
         *targets,
+        lora=lora,
+        mmproj=mmproj,
         policy=policy,
         fail_on=fail_on,
         online=online,

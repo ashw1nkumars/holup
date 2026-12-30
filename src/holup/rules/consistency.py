@@ -129,7 +129,7 @@ def _token_embd(gguf: GGUFFile) -> TensorInfo | None:
     return found[0] if len(found) == 1 and len(found[0].dims) == 2 else None
 
 
-def _is_split(gguf: GGUFFile) -> bool:
+def is_split(gguf: GGUFFile) -> bool:
     parts = _int(gguf.get("split.count"))
     total = _int(gguf.get("split.tensors.count"))
     return (parts is not None and parts > 1) or (total is not None and total != len(gguf.tensors))
@@ -170,7 +170,7 @@ def _block_findings(gguf: GGUFFile, count: int, nextn: int) -> list[Finding]:
         findings.append(BLOCK_OUT_OF_RANGE.finding(msg, "block_count"))
     # A partial tensor table (parse stopped early, or one shard of a split model) says nothing
     # about what is absent; no blk. tensors at all means another naming scheme (T5, projectors).
-    if gguf.complete and present and not _is_split(gguf) and count <= 1_000_000:
+    if gguf.complete and present and not is_split(gguf) and count <= 1_000_000:
         # The last `nextn` indices are multi-token-prediction blocks: a main model may ship
         # without them, and a file holding only those blocks lacks the earlier ones on purpose.
         main = count - min(max(nextn, 0), count)

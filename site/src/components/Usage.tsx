@@ -10,6 +10,7 @@ holup inspect model.gguf                      # header, metadata summary, tensor
 holup inspect model.gguf --online             # cross-check the license and base model with the model cards
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
+holup scan base.gguf --lora a.gguf --mmproj p.gguf   # check an adapter and a projector against their base
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert

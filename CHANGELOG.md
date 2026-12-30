@@ -67,11 +67,30 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Policy table `[policy.signature]` with `public-key`, `certificate-chain`, `ca-roots`, or
   `identity` with `issuer` (exactly one method), `trust-config`, `staging` and `require`. A
   policy that asks for verification when the extra is missing is an error, not a pass.
+- Adapters and projectors. holup recognises LoRA adapter GGUFs (`general.type` `adapter`,
+  `adapter.type`, `adapter.lora.alpha`, `.lora_a` and `.lora_b` tensors) and multimodal projector
+  GGUFs (`general.architecture` `clip`, `clip.projector_type`, `v.*`, `a.*` and `mm.*` tensors) from
+  their headers, shows what they are in `holup inspect`, and adds `"kind"` and an `"adapter"` or
+  `"projector"` object to the JSON report. Key names and shape conventions are from llama.cpp at
+  commit `2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5`.
+- Consistency rules `HU311` to `HU319` for one file: unpaired or stray LoRA tensors, ranks that
+  disagree inside a pair, alpha missing or implausible, an adapter header llama.cpp refuses,
+  adapter targets the architecture does not have, and projector vision dimensions, patch or image
+  size, projection width and header that contradict the tensors. The per-architecture tensor
+  names come from `src/holup/data/decoder_tensors.json`, built by
+  `scripts/make_decoder_tensors.py` (llama.cpp's constants file is parsed, never run).
+- Pair checks, when the base model is named too: `holup scan BASE --lora A --mmproj P` (both
+  repeatable, local, URL or `hf://`), `holup guard -- llama-server -m BASE --lora A --mmproj P`,
+  and `holup.check(BASE, lora=[...], mmproj=[...])`. Rules `HU321` to `HU325`: architecture
+  mismatch, LoRA shapes that do not fit the base, targets the base does not have, projector width
+  different from the base's embedding width, and a file given in the wrong role.
 
 ### Changed
 
 - CI installs the signing extra with the dev dependencies and fails if its tests are skipped. A new
   `core` job runs the suite without the extra.
+- `pipeline.run_scan` is split into `scan_targets` and `finish`, so that `guard` can pair files
+  before the policy and baseline are applied. `run_scan` behaves as before.
 
 ## 0.3.0
 

@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from holup import __version__
+from holup import __version__, adapters
 from holup.engine import ScanResult
 from holup.findings import Finding, Severity
 from holup.fingerprints import identity_dict
@@ -137,6 +137,10 @@ def _file_dict(r: ScanResult) -> dict[str, object]:
             for s in sorted(r.suppressions, key=lambda s: (s.finding.rule_id, s.finding.message))
         ],
     }
+    detail = adapters.summary(r.gguf)
+    if detail is not None:
+        out["kind"] = detail.pop("kind")
+        out[str(out["kind"])] = detail
     if r.card_check is not None:
         from holup.cardcheck import check_dict
 

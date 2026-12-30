@@ -3,6 +3,7 @@ from collections.abc import Callable
 from holup.findings import Finding, Rule
 from holup.gguf import GGUFFile
 from holup.rules import (
+    adapters,
     cardcheck,
     consistency,
     intel,
@@ -26,6 +27,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + metadata.RULES
     + cardcheck.RULES
     + consistency.RULES
+    + adapters.RULES
     + tokenizer.RULES
     + payload.RULES
     + provenance.RULES
@@ -40,6 +42,7 @@ CHECKS: tuple[Check, ...] = (
     template.check,
     metadata.check,
     consistency.check,
+    adapters.check,
     tokenizer.check,
     runtime.check,
 )

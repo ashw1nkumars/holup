@@ -19,7 +19,8 @@ problems and suspicious chat templates in a form that works for people and for C
 - Chat templates are parsed to a Jinja syntax tree and the tree is walked. Templates are never
   rendered or evaluated.
 - Rules have stable ids, severities and a written rationale. See [docs/rules.md](docs/rules.md).
-- Consistency rules (`HU301` to `HU306`) compare the header with the tensor table, and tokenizer
+- Consistency rules (`HU301` to `HU306`) compare the header with the tensor table, adapter and
+  projector rules (`HU311` to `HU319`, `HU321` to `HU325`) check LoRA and mmproj files, and tokenizer
   rules (`HU401` to `HU405`) check special-token ids, stop tokens and role markers in the
   vocabulary. Both skip quietly when a key or tensor they need is missing or the architecture
   does not fit, and both run in the default offline scan.
@@ -50,6 +51,7 @@ holup inspect model.gguf                      # header, metadata summary, tensor
 holup inspect model.gguf --online             # cross-check the license and base model with the model cards
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
+holup scan base.gguf --lora a.gguf --mmproj p.gguf   # check an adapter and a projector against their base
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
@@ -97,6 +99,49 @@ alias llama-server='holup guard -- llama-server'
 - `-hf` is matched to the repository's files before llama.cpp fetches them, so a bad file is never
   downloaded. The scan reads headers only: it does not cover the weights, or an `mmproj` file
   llama.cpp adds on its own.
+
+### Adapters and projectors
+
+LoRA adapters and multimodal projectors (`mmproj`) are GGUF files too, and a loader trusts their
+shapes as much as a model's. holup recognises both from the header (`general.type`,
+`adapter.type`, `adapter.lora.alpha` and `.lora_a`/`.lora_b` tensors; `general.architecture`
+`clip` with `clip.projector_type` and the `v.*`, `a.*` and `mm.*` tensors), and `holup inspect` and
+the JSON report (`"kind"`, plus an `"adapter"` or `"projector"` object) say what a file is:
+
+```
+kind:     LoRA adapter for qwen2 (198 adapted weights, blocks 0 to 27, rank 64, alpha 64)
+kind:     multimodal projector (qwen3vl_merger; vision; vision 1152 wide, 27 blocks, patch 16, image 768; projects to 4096)
+```
+
+One file alone is checked by consistency rules: unpaired or stray LoRA tensors (`HU311`), ranks
+that disagree inside a pair (`HU312`), alpha missing or implausible (`HU313`), an adapter header
+llama.cpp refuses (`HU314`), targets the architecture does not have, from llama.cpp's own tensor
+tables (`HU315`), a projector whose vision dimensions (`HU316`), patch or image size (`HU317`) or
+projection width (`HU318`) contradict its tensors, and a projector header the loader refuses
+(`HU319`).
+
+To check a file against the model it will be loaded with, name them together. On `scan` the
+target is the base model and `--lora` and `--mmproj` (repeatable) are the files that go with it;
+`guard` does the same from the command line it wraps:
+
+```
+holup scan base.gguf --lora style.gguf --mmproj mmproj-F16.gguf
+holup scan hf://ORG/REPO/model-Q4_K_M.gguf --mmproj hf://ORG/REPO/mmproj-F16.gguf
+holup guard -- llama-server -m base.gguf --lora style.gguf --mmproj mmproj-F16.gguf
+```
+
+The pair rules are `HU321` (the adapter's architecture is not the base's), `HU322` (a LoRA tensor
+does not fit the base weight's dimensions), `HU323` (the adapter targets a block or tensor the
+base does not have), `HU324` (the projector's output width is not the base model's embedding
+width) and `HU325` (a file is not what its flag says, for example an adapter given as `--mmproj`).
+Findings are attached to the adapter or projector, and name the base. Remote files pair from
+their headers like any other remote scan. A base model that is one shard of a split model is
+checked for architecture and width only, since its other tensors are not in the file. The key
+names and shape conventions come from llama.cpp at commit
+`2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5` (`convert_lora_to_gguf.py`, `src/llama-adapter.cpp`,
+`gguf-py/gguf/constants.py` and `tools/mtmd`). The table of tensor names per architecture is
+`src/holup/data/decoder_tensors.json`, rebuilt with `scripts/make_decoder_tensors.py`. In Python,
+`holup.check("base.gguf", lora=["a.gguf"], mmproj=["p.gguf"])` does the same.
 
 ### Runtime advisories and compatibility
 
