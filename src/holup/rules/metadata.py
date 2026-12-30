@@ -199,9 +199,11 @@ def _type_findings(entry: MetaEntry) -> list[Finding]:
 
 def check(gguf: GGUFFile) -> list[Finding]:
     findings: list[Finding] = []
+    foreign = gguf.format != "gguf"  # safetensors: only the string rules apply
     for entry in gguf.metadata:
         where = f"metadata {entry.key!r}"
-        findings += _type_findings(entry)
+        if not foreign:
+            findings += _type_findings(entry)
         is_template = entry.key == TEMPLATE_KEY or entry.key.startswith(TEMPLATE_KEY + ".")
         if isinstance(entry.value, ArrayValue) and entry.value.prefix:
             found = _binary_signature(entry.value.prefix)
@@ -211,6 +213,8 @@ def check(gguf: GGUFFile) -> list[Finding]:
         for text in _strings(entry):
             if not is_template:
                 findings += _string_findings(entry, where, text)
+    if foreign:
+        return findings
     if "general.architecture" not in {e.key for e in gguf.metadata} and gguf.complete:
         findings.append(NO_ARCHITECTURE.finding("key not found"))
     return findings + _namespace_findings(gguf)

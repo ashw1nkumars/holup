@@ -11,7 +11,7 @@ Site: <https://ashw1nkumars.github.io/holup/>
 ![holup site: a scan report with the HOL UP stamp](docs/img/site-desktop-hero.png)
 
 Hol up, check that file before you load it. This tool reads a
-model file without executing anything and without loading tensor data, then reports structural
+model file without executing anything and, unless you ask for `--weights`, without loading tensor data, then reports structural
 problems and suspicious chat templates in a form that works for people and for CI.
 
 - Reader is memory-mapped, bounds-checked and capped. A malformed file produces findings, never
@@ -55,6 +55,7 @@ holup scan base.gguf --lora a.gguf --mmproj p.gguf   # check an adapter and a pr
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
+holup scan model.gguf --weights               # also read the tensors: NaN or infinite values and scales, zeroed tensors
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup lineage hf://ORG/REPO                  # base-model chain, fine-tunes and merges, license at each step
@@ -65,6 +66,8 @@ holup baseline create . --output holup-baseline.json   # then `scan --baseline` 
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup runtimes                                # llama.cpp and Ollama on this machine, with known GGUF parser advisories
+holup watch --repo ORG/REPO --state watch.json   # what changed in a Hugging Face repo since the last run
+holup serve --root models/ --token-file token       # scan over HTTP: uploads and files under --root
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
@@ -195,6 +198,91 @@ print(report.ok, report.worst, [(f.file, f.rule_id) for f in report.findings])
 typed, and importing `holup` stays cheap. See [docs/api.md](docs/api.md), including wrapping
 llama-cpp-python and a registry upload hook.
 
+### Serve over HTTP
+
+`holup serve` runs a small HTTP service for registries and upload pipelines. It uses only the
+standard library and returns the same documents as `holup scan --format json` and `--format sarif`.
+
+```
+holup serve --root /srv/models --token-file /run/secrets/holup-token
+curl -H "Authorization: Bearer $(cat /run/secrets/holup-token)" \
+     --data-binary @model.gguf "http://127.0.0.1:8080/scan/upload?name=model.gguf"
+curl -H "Authorization: Bearer ..." -d '{"target": "org/model-Q4_K_M.gguf"}' http://127.0.0.1:8080/scan
+```
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /scan/upload?name=NAME&format=json\|sarif` | The body is the file. It is streamed to a temporary file, scanned and deleted. `Content-Length` is required. `NAME` (letters, digits, `.`, `_`, `-`) is only the name shown in the report. |
+| `POST /scan` with `{"target": "...", "format": "json"}` | Scans a file under a `--root`, or with `--allow-remote` an `hf://` or `https://` target. The path shown in the report is relative to the root. |
+| `GET /rules` | The rule catalog as JSON. |
+| `GET /healthz` | `{"status": "ok", "version": "..."}`. Needs no token. |
+
+A scan answers `200` with the report whether or not it has findings. The `X-Holup-Verdict` header
+says `findings` when a finding reaches `--fail-on` (default `medium`, or the policy's) and `clean`
+otherwise. Errors are `{"error": {"code": ..., "message": ...}}` with fixed messages: `400` bad
+request, `401` bad or missing token, `403` remote target refused, `404` not a file under a root,
+`411` no `Content-Length`, `413` too large, `422` could not be scanned, `503` all scan slots busy
+(with `Retry-After`).
+
+Options:
+
+- `--host` (default `127.0.0.1`) and `--port` (default `8080`). Any other host needs an explicit
+  `--host`, and holup warns when no token is set.
+- `--token-file FILE` or the `HOLUP_SERVE_TOKEN` environment variable. The token is never a
+  command-line value. It is compared in constant time.
+- `--root DIR`, repeatable. Without one, only uploads are accepted.
+- `--allow-remote` for `hf://` and `https://` targets, within the usual remote limits
+  (`--max-remote-bytes`, `--max-tail-bytes`, `--timeout`).
+- `--max-upload` (default 1G), `--max-concurrent` (default 2; more get `503`), `--read-timeout`
+  (default 30 seconds without a byte from the client), `--upload-timeout` (default 600 seconds for
+  a whole upload), `--temp-dir`.
+- `--policy`, `--ignore-file`, `--known-bad`, `--fail-on` and the limit flags, as for `scan`. A
+  policy or ignore file is only used when named: nothing is discovered from the working directory.
+
+Threat model. The service reads files chosen by whoever can reach it, so it is built to be closed
+by default and to fail without leaking.
+
+- It protects against: reading local files outside the roots (paths are resolved, `..` and
+  symlinks included, and must still be inside a root; every refusal looks the same, and only
+  regular files are scanned, never directories); use by anyone without the token; scanning
+  remote targets nobody enabled; oversize, unfinished or stalled uploads (the size is checked
+  before the body is read, and `Expect: 100-continue` is answered only after the token and size
+  checks); too many scans at once; temporary files that outlive a request; and error messages
+  that repeat what was uploaded. holup never runs what it reads, and the scan is the same code
+  as `holup scan`, so its limits on strings, arrays and remote bytes apply.
+- With `--allow-remote` the server fetches whatever `hf://` or `https://` target a caller names.
+  It refuses plain `http://` and URLs whose host is, or resolves to, a loopback, private or
+  link-local address, and it never sends the host's Hugging Face token. That check is made
+  before the fetch, so it does not stop DNS rebinding or a redirect from a public host; if that
+  matters, restrict the server's egress in the network.
+- It does not protect against: anyone who can reach the port when no token is set (set one, or
+  keep the default loopback address); eavesdropping, since it speaks plain HTTP (put a TLS proxy
+  in front when the token crosses a network); a caller who can write inside a root changing a
+  file between the check and the scan (keep roots read-only, as the container example does);
+  a flood of connections (the concurrency cap limits scans, not sockets, so rate limit at the
+  proxy); a caller with the token using the scanner's CPU and disk for as long as the limits
+  allow; or a flaw in the Python parser itself. Run it as an unprivileged user, as the image does.
+- A token gives full use of the API. There are no per-user permissions, and one token is accepted.
+
+#### Run it in a container
+
+The repository has a [Dockerfile](Dockerfile): a pinned `python:3.12-slim` base, a non-root user,
+no writable paths except `/tmp`, and a `HEALTHCHECK` on `/healthz`. No image is published; build
+your own.
+
+```
+docker build -t holup-serve .                       # from this checkout
+docker build -t holup-serve --build-arg HOLUP_VERSION=0.3.0 .   # or from PyPI
+docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8080:8080 -v /srv/models:/models:ro \
+  -v /run/secrets/holup-token:/run/token:ro \
+  holup-serve --root /models --token-file /run/token
+```
+
+The image listens on `0.0.0.0` inside the container, so publish the port on a loopback address
+(as above) or behind a TLS proxy, and always set a token when it is reachable by others. Mount
+the token file readable by uid 10001. Without `--root` the container accepts uploads only.
+
 ### Scan before you download
 
 `scan`, `inspect` and `template` also take remote targets, mixed freely with local paths:
@@ -250,7 +338,7 @@ produce nothing.
 | HU705 | 4 KiB or more of random-looking data matching no format | medium |
 | HU706 | unclaimed bytes were not read (remote scan, tail check off or out of budget) | info |
 
-A payload finding replaces HU016 for its region, and HU202 and HU203 for a metadata value, so one
+A payload finding replaces HU016 (HU028 and HU029 for safetensors) for its region, and HU202 and HU203 for a metadata value, so one
 problem is reported once; HU016 still reports unclaimed bytes holup cannot identify. A local scan
 reads every region (hashing it in full, inspecting the first and last MiB). A remote scan fetches
 the unclaimed regions with extra range requests, at most `--max-tail-bytes` per file (default 2M,
@@ -265,6 +353,37 @@ browser scanner does the same with the same budget.
 holding offsets, lengths, SHA-256, entropy and what each piece was identified as. Nothing is run
 or unpacked. It exits `1` when it wrote something, `0` when there was nothing to carve, and works
 on local files only. `--max-region-bytes` cuts very long regions (default 256M) and marks them.
+
+### safetensors files
+
+Many GGUF files are converted from safetensors, and the same structural discipline applies. `scan`
+and `inspect` read a safetensors file by its `.safetensors` extension or by its header (a plausible
+length followed by the opening brace of the JSON), never by running anything. Only the header is
+read: a remote `hf://` or `https://` scan fetches the first MiB (more only for a larger header)
+and so costs about 1 MiB per shard, whatever the size of the weights. `hf://ORG/REPO` scans every
+`.gguf` and `.safetensors` file of a repository, and a glob such as `hf://ORG/REPO/model-*.safetensors`
+picks shards. The Hugging Face cache (`hf-cache://`) lists them too. The limits follow the
+reference implementation (huggingface/safetensors): a header of at most 100 MB, the dtypes it
+defines, offsets relative to the end of the header that are contiguous from zero, and no bytes
+after the last tensor.
+
+| rule | finding | severity |
+| --- | --- | --- |
+| HU021 | header length under 8 bytes, over 100 MB, or past the end of the file | high |
+| HU022 | header is not UTF-8 JSON of the expected shape | high |
+| HU023 | duplicate key in the header | medium |
+| HU024 | unknown dtype | medium |
+| HU025 | shape times dtype size is not the byte span | medium |
+| HU026 | offsets end before they start or past the end of the file | high |
+| HU027 | tensors overlap | high |
+| HU028 | bytes before the first tensor or between tensors | medium |
+| HU029 | bytes after the last tensor | medium |
+
+`__metadata__` values go through the metadata rules (URLs, invisible characters, base64 and
+executable blobs), and unclaimed bytes through the payload rules (HU701 to HU706), whose finding
+replaces HU028 or HU029 for the region. The GGUF-only rules (architecture, chat template,
+tokenizer, runtime) do not apply. `diff`, `bom`, `sanitize` and `carve` work on GGUF files only,
+and the in-browser scanner reads GGUF only.
 
 ### Instructions aimed at agents in a chat template
 
@@ -459,6 +578,50 @@ A region hash may include or omit the zero padding that precedes the payload. Ma
 hashing, so a hit means this exact content is on your list, and a clean result only means it is
 not.
 
+### Weight checks
+
+By default holup never reads tensor data. `holup scan --weights` (or `holup.check(...,
+weights=True)`, or `weights = true` in the policy) reads it, for local files only, to find broken
+quantizations and crude tampering. Remote and `hf://` targets are skipped with a note and an
+`HU335` info finding: reading many gigabytes over the network is not what a remote scan is for.
+
+```
+holup scan model.gguf --weights               # read every tensor
+holup scan model.gguf --weights-sample 10     # read about 10% of each large tensor
+```
+
+| Rule | Severity | Finds |
+| --- | --- | --- |
+| `HU331` | high (medium if only infinities) | NaN or infinite values in an F32, F16, BF16 or F64 tensor |
+| `HU332` | high | a NaN or infinite scale (`d`, `dmin`, `m`, the super-block scales) in a block-quantized tensor |
+| `HU333` | medium (low for 1-D) | a float tensor that is entirely zero |
+| `HU334` | medium (low for 1-D) | every scale of a quantized tensor is zero, so it decodes to zero |
+| `HU335` | info | tensor data was not read (remote target, big-endian, unreadable header, past the end) |
+| `HU336` | info | what was read: tensors checked, bytes read, whether it was a sample |
+| `HU337` | info | tensor types that are not checked, with counts |
+
+How it stays fast: a float is NaN or infinite when its exponent bits are all ones, so holup tests
+the raw bytes with bulk slicing and byte tables instead of decoding values. A quantized tensor is
+tested through its half-precision scale fields only, read at the block stride, because every
+weight in a block is its integer times that scale. Memory is bounded (256 KiB chunks) and
+progress is shown on a terminal as for `verify`. On the 7.45 GB Qwen3.5-9B Q6_K file a full scan
+takes 2 to 4 seconds on a warm disk cache (3 to 4 GB/s here, 66 MB peak memory), and a cold disk is limited by the
+disk. `--weights-sample PERCENT` reads evenly spaced 1 MiB pieces of each tensor larger than
+4 MiB, always including the first and last, and smaller tensors in full. The trade-off: a
+sample misses damage that sits only in an unread piece, and "all zero" then means all zero in
+the part read (the message says so). A single bad scale in the middle of a big tensor can be
+missed by a sample and is never missed by a full read.
+
+Checked types: F32, F16, BF16, F64 and the scales of Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K to Q6_K,
+IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, Q1_0 and
+Q2_0. The layouts come from `ggml/src/ggml-common.h` and `ggml-quants.c` at llama.cpp commit
+`2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5`. Other types (integers, MXFP4 and NVFP4, whose NaN
+encodings ggml does not define, Q8_1 and Q8_K) are listed by `HU337`, not guessed at.
+
+What it does not do: it does not look at the quantized values themselves, only at their scales, so
+a file whose values were edited without touching a scale passes. A zero scale on a single block
+is normal and is not reported. Values that are finite but wrong are out of reach.
+
 ### Compare two files
 
 `holup diff A B` answers "what did this re-upload change?" from the headers alone, so with remote
@@ -491,6 +654,56 @@ holup diff a.gguf b.gguf --ignore-quantization --format json
   a file that is not GGUF). `--format json` prints the same sections as a document with `a`, `b`
   and `ignore_quantization`; lists are capped at 200 entries with a `*_count` next to them.
   Network flags are those of remote scanning.
+
+### Watch Hugging Face repositories
+
+`holup watch` tells you when a Hugging Face GGUF repository changed and whether the change
+matters. Reported attacks swapped a clean chat template for a poisoned one after upload, which is
+what a watch catches. Run it from cron or a scheduled workflow.
+
+```
+holup watch --repo unsloth/Qwen3.5-9B-GGUF --repo bartowski/SmolLM2-135M-Instruct-GGUF --state watch.json
+holup watch --repos-file watched-repos.txt --state watch.json --format markdown
+holup watch --org ggml-org --max-repos 100 --state watch.json --format sarif --output watch.sarif
+holup watch --repos-file watched-repos.txt --state watch.json --webhook https://example.com/hook
+```
+
+- What to watch: `--repo ORG/REPO` (repeatable), `--repos-file FILE` (one `hf://ORG/REPO` or
+  `ORG/REPO` per line, `#` comments) and `--org NAME` (every public GGUF repository of an
+  organization, from the Hub API). Repositories are followed on `main`. `--org` refuses an
+  organization with more than `--max-repos` repositories (default 200) instead of watching a part
+  of it.
+- State: `--state FILE` is JSON with sorted keys, made to be committed and diffed. Per repository
+  it records the last seen commit and, per GGUF file, the size and Hub SHA-256, the hash of the
+  header bytes, the findings, and the hash, layout-normalized fingerprint and fingerprint-database
+  identity of each chat template. Chat template text is kept once per repository (up to 200,000
+  characters each) so a later change can be compared with it.
+- Cost: one Hub API call per repository per run reads its commit and file list (with sizes and
+  LFS hashes). A repository whose commit matches the state costs nothing more. When the commit
+  moved, only files that are new, or whose size or Hub hash differ, are scanned, header bytes
+  only, at the commit that was listed and within `--max-remote-bytes`. HTTP 429 is retried with a
+  growing pause (the `Retry-After` header when there is one), up to four times. The token rules
+  are those of [remote scanning](#scan-before-you-download).
+- The first run for a repository records a baseline and never fails, whatever it contains; scan it
+  with `holup scan` for that. Later runs report, per repository: `changed` (files added or
+  removed, a file whose header or tensor data changed, a chat template changed, findings new or
+  gone), `updated` (the commit moved but no GGUF file did), or `unchanged`. A changed chat
+  template shows what the fingerprint database says before and after, the added, removed and
+  edited text, the findings the new text introduces, and with `--diff` the unified diff. Files
+  that share the same change are one row.
+- Exit codes: `0` nothing new at or above `--fail-on` (default `medium`; `none` never fails),
+  `1` a new finding at or above it (in a changed or added file), `2` an error: a repository that
+  could not be read, a bad argument or state file, or a failed webhook. When some repositories
+  fail, the others are still checked and saved, and the failed ones keep their old state. A
+  repository that disappears from an organization listing is left alone.
+- Formats (`--format`): `text`, `json`, `sarif` (the new findings, located at
+  `hf://ORG/REPO/FILE`) and `markdown`.
+- `--webhook URL` POSTs the JSON report to that URL when a repository changed or could not be read.
+  This sends scan results (repository names, file names, findings and template text) to that URL,
+  so use one you control. The URL must be `https` (plain `http` only for localhost), the request
+  has a 10 second timeout, redirects are not followed, and no token or credential is ever sent.
+- A scheduled GitHub Actions workflow that keeps the state in the repository and opens or updates
+  an issue is in [`examples/holup-watch.yml`](examples/holup-watch.yml).
 
 ### Local model stores
 
@@ -733,6 +946,7 @@ apply. A realistic file is in [examples/holup.toml](examples/holup.toml).
 fail-on = "medium"              # the --fail-on flag, when given, wins
 violation-severity = "high"     # severity of HU601 to HU608 (HU609 is medium)
 known-bad = "known-bad.toml"    # a known-bad list (HU801 to HU803), relative to this file
+weights = true                  # read tensor data of local files (HU331 to HU337); weights-sample = 10 for a sample
 
 [policy.severity]               # any rule: info, low, medium, high, critical or "off"
 HU205 = "off"
@@ -957,8 +1171,9 @@ did not write, so they should not change under you.
 
 ## What it does not do
 
-- It does not look at tensor weights, so it cannot find a backdoor in the weights or tell that a
-  model was trained to misbehave.
+- It does not look at what the weights mean, so it cannot find a backdoor in them or tell that a
+  model was trained to misbehave. `--weights` only catches broken values (see
+  [Weight checks](#weight-checks)).
 - Chat-template and metadata checks are heuristics. They can flag harmless files (false
   positives) and miss deliberate evasions (false negatives). A clean result is not a statement
   that a file is safe.

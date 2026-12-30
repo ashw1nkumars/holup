@@ -126,6 +126,69 @@
     "rationale": "A metadata key is longer than 65535 bytes, a tensor name is longer than 64 bytes, or a string exceeds the configured size limit and was skipped."
   },
   {
+    "id": "HU021",
+    "severity": "high",
+    "category": "structure",
+    "title": "safetensors header length is implausible",
+    "rationale": "A safetensors file starts with an 8-byte header length. The file is shorter than eight bytes, the length is over the 100 MB limit the reference implementation enforces, or it reaches past the end of the file. A reader that trusts it allocates or reads memory it does not own."
+  },
+  {
+    "id": "HU022",
+    "severity": "high",
+    "category": "structure",
+    "title": "safetensors header is not valid JSON of the expected shape",
+    "rationale": "The header is not UTF-8, not JSON, not an object, `__metadata__` is not an object of strings, or a tensor entry lacks a dtype string, a shape list of non-negative integers or two data_offsets. Different parsers recover differently from a broken header, so the rest was not checked."
+  },
+  {
+    "id": "HU023",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Duplicate key in the safetensors header",
+    "rationale": "The same key appears twice in one JSON object, for a tensor name, a metadata key or a tensor field. JSON parsers keep the first or the last value, so a file can show one tensor to a reviewer and another to a loader. The reference implementation rejects it."
+  },
+  {
+    "id": "HU024",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Unknown safetensors dtype",
+    "rationale": "The dtype is not one the format defines, so the size of a tensor element is unknown and the byte span cannot be checked."
+  },
+  {
+    "id": "HU025",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Tensor shape and dtype do not match the byte span",
+    "rationale": "The shape times the dtype size is not the number of bytes between the tensor's two data_offsets, the size overflows 64 bits, or a sub-byte dtype does not fill whole bytes. The reference implementation rejects such a file."
+  },
+  {
+    "id": "HU026",
+    "severity": "high",
+    "category": "structure",
+    "title": "Tensor offsets are out of range",
+    "rationale": "A tensor's data_offsets end before they start or reach past the end of the file. A loader that trusts them reads or maps memory it does not own."
+  },
+  {
+    "id": "HU027",
+    "severity": "high",
+    "category": "structure",
+    "title": "safetensors tensors overlap",
+    "rationale": "Two tensors claim some of the same bytes. Real writers never do this, and it lets one tensor's contents be rewritten by editing another."
+  },
+  {
+    "id": "HU028",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Bytes between safetensors tensors belong to no tensor",
+    "rationale": "The tensor spans must be contiguous and start at zero. Bytes before the first tensor or between two tensors are read by no loader, which makes them a place to hide payloads. When the payload rules (HU701 to HU705) identify what the bytes are, their finding replaces this one for that region."
+  },
+  {
+    "id": "HU029",
+    "severity": "medium",
+    "category": "structure",
+    "title": "Bytes follow the last safetensors tensor",
+    "rationale": "The reference implementation rejects a file whose last tensor ends before the end of the file. Extra bytes can be appended without breaking the file, which makes them a place to hide payloads. When the payload rules (HU701 to HU705) identify what the bytes are, their finding replaces this one."
+  },
+  {
     "id": "HU101",
     "severity": "high",
     "category": "chat-template",
@@ -747,6 +810,55 @@
     "category": "runtime",
     "title": "Architecture is not one llama.cpp knows",
     "rationale": "general.architecture names an architecture that is not in llama.cpp's table at the commit recorded in the finding. A llama.cpp build from before the architecture was added, or from after it was removed, refuses to load the file; files meant for other tools that use GGUF (image models, for example) show up here too. Information only: a newer llama.cpp may know it."
+  },
+  {
+    "id": "HU331",
+    "severity": "high",
+    "category": "weights",
+    "title": "NaN or infinite values in a tensor",
+    "rationale": "A float tensor (F16, BF16, F32 or F64) holds values whose exponent bits are all ones. One NaN weight spreads through every matrix product after it and the logits come out as NaN, so the model prints garbage or nothing. Real checkpoints hold none. Common causes are a training run that diverged, an overflow while converting to F16, and edited bytes. A tensor with only infinities is reported at medium severity."
+  },
+  {
+    "id": "HU332",
+    "severity": "high",
+    "category": "weights",
+    "title": "NaN or infinite quantization scale",
+    "rationale": "A block-quantized tensor stores one or more half-precision scales per block (d, dmin, or the super-block scales of the K-quants). Every weight in a block is its small integer times that scale, so one NaN or infinite scale ruins 32 to 256 weights, and the damage spreads like a NaN weight. This is the usual signature of a broken quantization or of a file whose bytes were altered."
+  },
+  {
+    "id": "HU333",
+    "severity": "medium",
+    "category": "weights",
+    "title": "Tensor is entirely zero",
+    "rationale": "Every byte of a float tensor is zero. A projection or embedding that is all zeros makes its layer output nothing, which usually means a failed conversion or a wiped tensor. One-dimensional tensors (zero-initialised biases are legitimate) are reported at low severity."
+  },
+  {
+    "id": "HU334",
+    "severity": "medium",
+    "category": "weights",
+    "title": "Every quantization scale of a tensor is zero",
+    "rationale": "All the scale fields of a block-quantized tensor are zero, so it decodes to exactly zero whatever its quantized values say. Single blocks with a zero scale are normal (a block of zero weights); a whole tensor is not."
+  },
+  {
+    "id": "HU335",
+    "severity": "info",
+    "category": "weights",
+    "title": "Tensor data was not read",
+    "rationale": "`--weights` reads tensor data from local files only: reading many gigabytes over the network is not what a remote scan is for. A file whose header could not be read in full, or that is big-endian, is skipped too. The scan says so instead of passing quietly."
+  },
+  {
+    "id": "HU336",
+    "severity": "info",
+    "category": "weights",
+    "title": "Weight check summary",
+    "rationale": "How much tensor data was read and how many tensors were checked, so a clean result can be read for what it covers. With `--weights-sample` only a fraction of each large tensor is read, and the summary says so."
+  },
+  {
+    "id": "HU337",
+    "severity": "info",
+    "category": "weights",
+    "title": "Tensor type not checked",
+    "rationale": "holup decodes the scale fields of the block layouts it has confirmed in ggml's source (ggml-common.h) and the float types. Tensors of any other type (integer tensors, MXFP4, NVFP4, the activation-only Q8_1 and Q8_K) are left alone rather than guessed at, and listed here."
   },
   {
     "id": "HU601",

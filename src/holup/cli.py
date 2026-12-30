@@ -1,7 +1,10 @@
 import argparse
 import contextlib
 import json
+import os
+import signal
 import sys
+import threading
 from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import replace
@@ -9,6 +12,7 @@ from datetime import date
 from pathlib import Path
 
 from holup import __version__
+from holup import server as server_mod
 from holup.adapters import describe
 from holup.baseline import (
     DEFAULT_FILE,
@@ -29,7 +33,7 @@ from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
 from holup.gguf import Limits
 from holup.guard import Execute, execute_command, run_guard
-from holup.ignore import IgnoreRules
+from holup.ignore import IgnoreRules, load_ignore
 from holup.knownbad import KnownBad
 from holup.lineage import DEFAULT_DEPTH, DEFAULT_FETCHES, Lineage
 from holup.lineage import text_lines as lineage_text
@@ -99,6 +103,8 @@ from holup.stores import (
     store_rows,
 )
 from holup.textutil import printable
+from holup.watch import add_parser as add_watch_parser
+from holup.watch import cmd_watch
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -276,10 +282,33 @@ def _add_check_flags(parser: argparse.ArgumentParser, judging: bool = True) -> N
         help="with --known-bad, also hash local files in full to check whole-file entries "
         "(slow for large models; Hugging Face files use the Hub's hash instead)",
     )
+    parser.add_argument(
+        "--weights",
+        action="store_true",
+        help="also read tensor data of local files and check it (rules HU331 to HU337): NaN or "
+        "infinite values and scales, zeroed tensors. Reads the whole file; slow on large models",
+    )
+    parser.add_argument(
+        "--weights-sample",
+        type=_percent,
+        metavar="PERCENT",
+        help="with --weights, read only this percentage (1 to 100) of each large tensor; "
+        "implies --weights",
+    )
     parser.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
     parser.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
     parser.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
     _add_remote_flags(parser)
+
+
+def _percent(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 100:
+        raise argparse.ArgumentTypeError("expected a whole number from 1 to 100")
+    return value
 
 
 def _add_target_args(parser: argparse.ArgumentParser) -> None:
@@ -645,6 +674,78 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_policy_flags(runtimes)
 
+    add_watch_parser(sub)
+
+    serve = sub.add_parser(
+        "serve",
+        help="scan over HTTP: uploads, local files under --root, optionally remote targets",
+        description="Serve scans over HTTP for registries and upload pipelines. It listens on "
+        "127.0.0.1 and reads local files only under --root. See the README for the threat model.",
+    )
+    serve.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8080, help="port to listen on (default 8080)")
+    serve.add_argument(
+        "--root",
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="a directory whose files may be scanned by path (repeat for several); without one, "
+        "only uploads are accepted",
+    )
+    serve.add_argument(
+        "--allow-remote",
+        action="store_true",
+        help="also scan hf:// and https:// targets (the server then makes outbound requests)",
+    )
+    serve.add_argument(
+        "--token-file",
+        metavar="FILE",
+        help="file holding the bearer token; else the HOLUP_SERVE_TOKEN environment variable",
+    )
+    serve.add_argument(
+        "--max-upload",
+        type=_byte_size,
+        default=server_mod.DEFAULT_MAX_UPLOAD,
+        metavar="BYTES",
+        help="largest upload accepted (default 1G; K, M, G suffixes)",
+    )
+    serve.add_argument(
+        "--max-concurrent",
+        type=int,
+        default=server_mod.DEFAULT_MAX_CONCURRENT,
+        metavar="N",
+        help="scans running at once; more get 503 (default 2)",
+    )
+    serve.add_argument(
+        "--read-timeout",
+        type=_seconds,
+        default=server_mod.DEFAULT_TIMEOUT,
+        metavar="SECONDS",
+        help="drop a client that sends nothing for this long (default 30)",
+    )
+    serve.add_argument(
+        "--upload-timeout",
+        type=_seconds,
+        default=server_mod.DEFAULT_BODY_DEADLINE,
+        metavar="SECONDS",
+        help="longest an upload may take in all (default 600)",
+    )
+    serve.add_argument(
+        "--temp-dir", metavar="DIR", help="where uploads are stored while scanned (default: system)"
+    )
+    serve.add_argument(
+        "--fail-on",
+        metavar="SEVERITY",
+        help="severity that makes the X-Holup-Verdict header say findings (default medium)",
+    )
+    serve.add_argument("--policy", metavar="FILE", help="a policy file (never discovered)")
+    serve.add_argument("--ignore-file", metavar="FILE", help="ignore rules (never discovered)")
+    serve.add_argument("--known-bad", metavar="FILE", help="a known-bad list (HU801 to HU803)")
+    serve.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
+    serve.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
+    serve.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
+    _add_remote_flags(serve)
+
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
     rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
@@ -656,6 +757,12 @@ def _finding_line(f: Finding) -> str:
     return f"  {f.rule_id} {f.severity.label:<8} {f.message}{where}"
 
 
+def _unreadable(result: ScanResult) -> str:
+    if result.gguf.format != "gguf":
+        return f"a {result.gguf.format} file, which this command does not read"
+    return result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+
+
 def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
     g = result.gguf
     print(f"file:     {result.path}")
@@ -665,14 +772,18 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
             extra = " (the provenance requirement needs `scan`, not checked here)"
         print(f"policy:   {printable(policy.origin, 200)}{extra}")
     print(f"size:     {g.size} bytes")
+    if g.format != "gguf":
+        print(f"format:   {g.format}")
     if result.fetched is not None:
         print(f"fetched:  {human_size(result.fetched)} of {human_size(g.size)}")
     if g.version is not None:
         print(f"version:  {g.version}")
     print(f"metadata: {len(g.metadata)} keys (header says {g.kv_count})")
     print(f"tensors:  {len(g.tensors)} (header says {g.tensor_count})")
-    if g.complete:
+    if g.complete and g.format == "gguf":
         print(f"align:    {g.alignment}, tensor data starts at {g.data_start}")
+    elif g.complete:
+        print(f"header:   {g.data_start - 8} bytes of JSON, tensor data starts at {g.data_start}")
     for key in ("general.architecture", "general.name", "general.file_type"):
         value = g.get(key)
         if value is not None:
@@ -680,7 +791,10 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
     for line in describe(g):
         print(line)
     types = Counter(
-        GGML_TYPES[t.ggml_type].name if t.ggml_type in GGML_TYPES else "?" for t in g.tensors
+        (t.dtype or "?")
+        if g.format != "gguf"
+        else (GGML_TYPES[t.ggml_type].name if t.ggml_type in GGML_TYPES else "?")
+        for t in g.tensors
     )
     if types:
         print("tensor types: " + ", ".join(f"{n} x {name}" for name, n in types.most_common()))
@@ -746,6 +860,9 @@ def _scan_settings(
         hash_files=args.hash_files,
         by_magic=args.by_magic,
         verify_blobs=args.verify_blobs,
+        weights=args.weights,
+        weights_sample=args.weights_sample,
+        meter=Meter(getattr(args, "format", "text") == "text"),
         on_hash=on_hash,
         warn=report_failure,
         note=report_note,
@@ -1051,7 +1168,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
             report_failure(scan_error(item, exc))
             return EXIT_USAGE
         if result.gguf.version is None:
-            first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+            first = _unreadable(result)
             report_failure(f"{printable(result.path, 200)}: not a GGUF file ({first})")
             return EXIT_USAGE
         results.append(result)
@@ -1161,7 +1278,7 @@ def _cmd_bom(args: argparse.Namespace) -> int:
         try:
             result = scan_item(item, Limits(), None, options, header_hash=True)
             if result.gguf.version is None:
-                first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+                first = _unreadable(result)
                 fail(f"{printable(result.path, 200)}: not a GGUF file ({first})")
                 continue
             source = _bom_source(item, result, args, options, listings)
@@ -1544,6 +1661,97 @@ def _policy_init(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _read_token(args: argparse.Namespace) -> str | None:
+    """The bearer token from --token-file or HOLUP_SERVE_TOKEN. Raises ValueError."""
+    if args.token_file:
+        path = Path(args.token_file)
+        try:
+            token = path.read_text(encoding="utf-8").strip()
+            mode = path.stat().st_mode
+        except OSError as exc:
+            raise ValueError(f"cannot read the token file: {exc.strerror or 'error'}") from None
+        except UnicodeDecodeError:
+            raise ValueError("the token file is not UTF-8 text") from None
+        if os.name != "nt" and mode & 0o077:
+            report_note("the token file is readable by other users; run chmod 600 on it")
+    else:
+        token = os.environ.get("HOLUP_SERVE_TOKEN", "").strip()
+        if not token:
+            return None
+    if not token:
+        raise ValueError("the token is empty")
+    return token
+
+
+def _serve_config(args: argparse.Namespace, token: str | None) -> server_mod.ServerConfig:
+    """Raises ValueError, OSError or PolicyError for anything unusable."""
+    if args.fail_on is not None and args.fail_on.lower() != "none":
+        Severity.parse(args.fail_on)
+    policy = resolve_policy(args.policy if args.policy else False)
+    check_signing_ready(policy)
+    options = RemoteOptions.from_env(
+        args.max_remote_bytes, args.timeout, max_tail_bytes=args.max_tail_bytes
+    )
+    options = replace(options, token=None, implicit_token_disabled=True)  # never the host's token
+    settings = ScanSettings(
+        options=options,
+        limits=_limits(args),
+        ignore=load_ignore(args.ignore_file) if args.ignore_file else None,
+        policy=policy,
+        fail_on=args.fail_on,
+        known_bad=resolve_known_bad(args.known_bad, policy),
+    )
+    return server_mod.ServerConfig(
+        settings,
+        roots=tuple(Path(r) for r in args.root),
+        allow_remote=args.allow_remote,
+        token=token,
+        max_upload=args.max_upload,
+        max_concurrent=args.max_concurrent,
+        timeout=args.read_timeout,
+        body_deadline=args.upload_timeout,
+        temp_dir=Path(args.temp_dir) if args.temp_dir else None,
+        log=lambda line: print(f"holup: {line}", file=sys.stderr),
+    )
+
+
+def _cmd_serve(args: argparse.Namespace) -> int:
+    try:
+        token = _read_token(args)
+        config = _serve_config(args, token)
+        if not 0 <= args.port <= 65535:
+            raise ValueError("the port must be between 0 and 65535")
+        httpd = server_mod.make_server(args.host, args.port, config)
+    except (ValueError, OSError, PolicyError) as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    host, port = httpd.server_address[:2]
+    if not server_mod.is_loopback(args.host):
+        if token is None:
+            report_failure(
+                f"listening on {args.host} with no token: anyone who can reach port {port} "
+                "can use this scanner; set --token-file"
+            )
+        else:
+            report_note("plain HTTP: put a TLS proxy in front so the token is not sent in clear")
+    roots = ", ".join(r.as_posix() for r in config.roots) or "none (uploads only)"
+    remote = "on" if config.allow_remote else "off"
+    report_note(f"serving on http://{host}:{port}  roots: {roots}  remote: {remote}")
+    if threading.current_thread() is threading.main_thread():
+        with contextlib.suppress(ValueError, OSError):
+            signal.signal(
+                signal.SIGTERM,
+                lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start(),
+            )
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+    return EXIT_OK
+
+
 def _cmd_rules(args: argparse.Namespace) -> int:
     if args.markdown:
         sys.stdout.write(rules_markdown())
@@ -1651,6 +1859,8 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "policy": _cmd_policy,
         "rules": _cmd_rules,
         "runtimes": _cmd_runtimes,
+        "watch": cmd_watch,
+        "serve": _cmd_serve,
     }
     handler = handlers.get(args.command)
     if handler is None:

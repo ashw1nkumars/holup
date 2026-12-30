@@ -12,14 +12,13 @@ from holup.gguf import (
     ByteCapReached,
     GGUFFile,
     Limits,
-    parse_bytes,
-    parse_source,
 )
 from holup.ignore import IgnoreRules
 from holup.payload import BufferRanges
 from holup.remote import HttpSource, RemoteFile, RemoteOptions
-from holup.rules import CHECKS
+from holup.rules import checks_for
 from holup.rules.payload import PayloadResult, inspect_payload
+from holup.safetensors import parse_any_source
 
 if TYPE_CHECKING:
     from holup.baseline import BaselineEntry
@@ -28,6 +27,7 @@ if TYPE_CHECKING:
     from holup.suppress import SuppressedFinding
 
 MAX_PER_RULE = 20
+UNCLAIMED_RULES = frozenset({"HU016", "HU028", "HU029"})
 
 
 @dataclass
@@ -77,21 +77,21 @@ def merge_payload(findings: list[Finding], payload: PayloadResult) -> list[Findi
     kept = [
         f
         for f in findings
-        if not (f.rule_id == "HU016" and f.offset in payload.replaced_offsets)
+        if not (f.rule_id in UNCLAIMED_RULES and f.offset in payload.replaced_offsets)
         and not (f.rule_id in ("HU202", "HU203") and f.location in payload.covered)
     ]
     return kept + payload.findings
 
 
 def analyze(gguf: GGUFFile, payload: PayloadResult | None = None) -> list[Finding]:
-    findings = [f for check in CHECKS for f in check(gguf)]
+    findings = [f for check in checks_for(gguf) for f in check(gguf)]
     if payload is not None:
         findings = merge_payload(findings, payload)
     return _cap_per_rule(findings)
 
 
 def scan_bytes(data: bytes, name: str = "<memory>", limits: Limits | None = None) -> ScanResult:
-    gguf = parse_bytes(data, limits, name)
+    gguf = parse_any_source(BufferSource(data), limits, name)
     payload = inspect_payload(gguf, BufferSource(data), BufferRanges(data))
     return ScanResult(name, gguf, analyze(gguf, payload))
 
@@ -102,9 +102,9 @@ def parse_and_inspect(
     """Memory-map a file, parse it and run the payload rules while the map is open."""
     with open(path, "rb") as handle:
         if handle.seek(0, 2) == 0:
-            return parse_bytes(b"", limits, str(path)), None
+            return parse_any_source(BufferSource(b""), limits, str(path)), None
         with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
-            gguf = parse_bytes(mapped, limits, str(path))
+            gguf = parse_any_source(BufferSource(mapped), limits, str(path))
             return gguf, inspect_payload(gguf, BufferSource(mapped), BufferRanges(mapped))
 
 
@@ -158,7 +158,7 @@ def scan_remote(
     """Scan a file over HTTP without downloading it. Raises OSError (RemoteError) on failure."""
     header = None
     with HttpSource(file.url, options) as source:
-        gguf = parse_source(source, limits, file.display)
+        gguf = parse_any_source(source, limits, file.display)
         payload = inspect_payload(gguf, source, source, options.max_tail_bytes)
         findings = analyze(gguf, payload)
         end = _header_end(gguf) if header_hash else None

@@ -19,6 +19,45 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `descendantOf` relationships, with licenses, when the chain was resolved.
 - License classes: PolyForm, BUSL, SSPL and Elastic licenses count as restricted and OpenMDW as
   permissive.
+- `holup watch` follows Hugging Face GGUF repositories (`--repo`, `--repos-file`, `--org` with a
+  `--max-repos` guard) against a JSON `--state` file. One Hub API call per repository detects an
+  unchanged repository; for one that moved, only new or changed files are scanned (header bytes
+  only) and the report lists files added and removed, chat templates changed (with the
+  fingerprint view and the template comparison of `holup diff`), and findings new and gone. The
+  first run records a baseline. Formats `text`, `json`, `sarif` and `markdown`; exit `0`, `1`
+  for new findings at or above `--fail-on`, `2` for errors. `--webhook URL` POSTs the JSON report
+  (https only, no redirects, 10 second timeout, never a token). HTTP 429 is retried with backoff.
+  `examples/holup-watch.yml` is a scheduled workflow that commits the state file and opens or
+  updates an issue.
+- safetensors header checks. `holup scan` and `holup inspect` read `.safetensors` files (by
+  extension or by header shape) next to GGUF: locally, in directories (`--by-magic` too), for
+  `hf://` repositories and globs including sharded models, and in the Hugging Face cache. Remote
+  scans read only the header with range requests, about 1 MiB per file. New structure rules
+  `HU021` (header length), `HU022` (invalid JSON or shape), `HU023` (duplicate key), `HU024`
+  (unknown dtype), `HU025` (shape and dtype against the byte span), `HU026` (offsets out of
+  range), `HU027` (overlap), `HU028` (gaps) and `HU029` (bytes after the last tensor). The
+  metadata rules cover `__metadata__` and the payload rules (`HU701` to `HU706`) cover unclaimed
+  bytes. `hf://ORG/REPO` now scans `.safetensors` files as well as `.gguf` files.
+- `holup serve` exposes scanning over HTTP for registries and upload pipelines, using only the
+  standard library. `POST /scan/upload` takes a file body (streamed to a temporary file, size
+  limited, deleted afterwards), `POST /scan` takes a path under a `--root` (resolved, with `..` and
+  symlink escapes refused) or, with `--allow-remote`, an `hf://` or public `https://` target.
+  Responses are the documents `scan --format json` and `--format sarif` write; `GET /healthz` and
+  `GET /rules` are there too. It binds to 127.0.0.1, takes a bearer token from `--token-file` or
+  `HOLUP_SERVE_TOKEN` (constant-time comparison), caps concurrent scans (503) and read times, and
+  answers errors with fixed JSON messages. The README has the threat model.
+- A `Dockerfile` for the service: pinned `python:3.12-slim` digest, non-root user, read-only
+  filesystem friendly, `HEALTHCHECK`. No image is published.
+- Deep weight checks, opt in: `holup scan --weights`, `holup.check(..., weights=True)` or
+  `weights = true` in the policy read the tensor data of local files (remote targets are skipped
+  with a note and `HU335`). New category `weights`, rules `HU331` (NaN or infinite values in
+  F32, F16, BF16 or F64 tensors), `HU332` (NaN or infinite quantization scales), `HU333` (an
+  all-zero float tensor), `HU334` (all scales of a quantized tensor zero), `HU335` (data not
+  read), `HU336` (a summary of what was read) and `HU337` (types not checked). Floats are tested
+  on their raw bytes and quantized tensors through their half-precision scale fields only, with
+  bounded memory and progress output. `--weights-sample PERCENT` (policy `weights-sample`) reads
+  a fraction of each large tensor. The default scan still never reads tensor data. Layouts are
+  from llama.cpp commit `2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5`.
 - `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
   `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
   `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF

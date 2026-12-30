@@ -14,6 +14,7 @@ holup scan base.gguf --lora a.gguf --mmproj p.gguf   # check an adapter and a pr
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
+holup scan model.gguf --weights               # also read the tensors: NaN or infinite values and scales, zeroed tensors
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup lineage hf://ORG/REPO                  # base-model chain, fine-tunes and merges, license at each step
@@ -24,6 +25,8 @@ holup baseline create . --output holup-baseline.json   # then \`scan --baseline\
 holup policy init --output holup.toml         # write a starter policy; \`holup policy check\` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup runtimes                                # llama.cpp and Ollama on this machine, with known GGUF parser advisories
+holup watch --repo ORG/REPO --state watch.json   # what changed in a Hugging Face repo since the last run
+holup serve --root models/ --token-file token       # scan over HTTP: uploads and files under --root
 holup rules                                   # the rule catalog; \`holup rules HU111\` explains one`;
 
 const PRE_COMMIT = `repos:
