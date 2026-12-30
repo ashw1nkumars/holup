@@ -547,7 +547,9 @@ class HfTarget:
     repo: str
     revision: str = "main"
     explicit_revision: bool = False
-    pattern: str | None = None  # a file path or an fnmatch glob; None means every .gguf
+    pattern: str | None = (
+        None  # a file path or an fnmatch glob; None means every .gguf and .safetensors
+    )
 
     def display(self, path: str | None = None) -> str:
         rev = f"@{self.revision}" if self.explicit_revision else ""
@@ -653,6 +655,7 @@ def hf_resolve_url(target: HfTarget, path: str, options: RemoteOptions) -> str:
     return f"{options.endpoint}/{target.org}/{target.repo}/resolve/{revision}/{quoted}"
 
 
+MODEL_SUFFIXES = (".gguf", ".safetensors")
 _GLOB_CHARS = frozenset("*?[")
 
 
@@ -661,8 +664,8 @@ def hf_files(target: HfTarget, options: RemoteOptions) -> list[RemoteFile]:
     names = list_hf_files(target, options)
     pattern = target.pattern
     if pattern is None:
-        matched = sorted(n for n in names if n.lower().endswith(".gguf"))
-        what = "no .gguf files in the repository"
+        matched = sorted(n for n in names if n.lower().endswith(MODEL_SUFFIXES))
+        what = "no .gguf or .safetensors files in the repository"
     elif _GLOB_CHARS & set(pattern):
         matched = sorted(n for n in names if fnmatch.fnmatchcase(n, pattern))
         what = f"no files match {pattern!r}"

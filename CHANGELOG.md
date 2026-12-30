@@ -6,6 +6,25 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- safetensors header checks. `holup scan` and `holup inspect` read `.safetensors` files (by
+  extension or by header shape) next to GGUF: locally, in directories (`--by-magic` too), for
+  `hf://` repositories and globs including sharded models, and in the Hugging Face cache. Remote
+  scans read only the header with range requests, about 1 MiB per file. New structure rules
+  `HU021` (header length), `HU022` (invalid JSON or shape), `HU023` (duplicate key), `HU024`
+  (unknown dtype), `HU025` (shape and dtype against the byte span), `HU026` (offsets out of
+  range), `HU027` (overlap), `HU028` (gaps) and `HU029` (bytes after the last tensor). The
+  metadata rules cover `__metadata__` and the payload rules (`HU701` to `HU706`) cover unclaimed
+  bytes. `hf://ORG/REPO` now scans `.safetensors` files as well as `.gguf` files.
+- `holup serve` exposes scanning over HTTP for registries and upload pipelines, using only the
+  standard library. `POST /scan/upload` takes a file body (streamed to a temporary file, size
+  limited, deleted afterwards), `POST /scan` takes a path under a `--root` (resolved, with `..` and
+  symlink escapes refused) or, with `--allow-remote`, an `hf://` or public `https://` target.
+  Responses are the documents `scan --format json` and `--format sarif` write; `GET /healthz` and
+  `GET /rules` are there too. It binds to 127.0.0.1, takes a bearer token from `--token-file` or
+  `HOLUP_SERVE_TOKEN` (constant-time comparison), caps concurrent scans (503) and read times, and
+  answers errors with fixed JSON messages. The README has the threat model.
+- A `Dockerfile` for the service: pinned `python:3.12-slim` digest, non-root user, read-only
+  filesystem friendly, `HEALTHCHECK`. No image is published.
 - Deep weight checks, opt in: `holup scan --weights`, `holup.check(..., weights=True)` or
   `weights = true` in the policy read the tensor data of local files (remote targets are skipped
   with a note and `HU335`). New category `weights`, rules `HU331` (NaN or infinite values in
