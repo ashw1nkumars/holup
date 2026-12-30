@@ -1,7 +1,7 @@
 # Roadmap
 
 Twenty-five features that would make holup the tool people reach for before they load, ship or
-host a GGUF model, ranked. The top ten are built and open as pull requests; the rest are
+host a GGUF model, ranked. The top ten are built (pull requests #15 to #26); the rest are
 recorded here so the reasoning is not lost.
 
 Written in December 2026 from what was known about the field at the time; it was not checked
@@ -37,16 +37,16 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 
 | Rank | Feature | Area | Impact | Rarity | Effort | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Scan before you download | Reach | High | High | M | Open, #15 |
-| 2 | Chat-template provenance | Detection | High | High | M | Open, #16 |
-| 3 | In-browser scanner | Reach | High | High | M | Open, #26 |
-| 4 | Policy as code | Workflow | High | Medium | M | Open, #22 |
-| 5 | `holup diff` | Supply chain | High | High | M | Open, #17 |
-| 6 | Consistency and tokenizer rules | Detection | High | High | M | Open, #18 |
-| 7 | AI-BOM and hash verification | Supply chain | High | Medium | M | Open, #21 |
-| 8 | Local model stores | Reach | High | High | M | Open, #20 |
-| 9 | Pre-load guard and Python API | Reach | Medium | High | S | Open, #23 |
-| 10 | Template dataflow analysis | Detection | Medium | High | M | Open, #19 |
+| 1 | Scan before you download | Reach | High | High | M | Done, #15 |
+| 2 | Chat-template provenance | Detection | High | High | M | Done, #16 |
+| 3 | In-browser scanner | Reach | High | High | M | Done, #26 |
+| 4 | Policy as code | Workflow | High | Medium | M | Done, #22 |
+| 5 | `holup diff` | Supply chain | High | High | M | Done, #17 |
+| 6 | Consistency and tokenizer rules | Detection | High | High | M | Done, #18 |
+| 7 | AI-BOM and hash verification | Supply chain | High | Medium | M | Done, #21 |
+| 8 | Local model stores | Reach | High | High | M | Done, #20 |
+| 9 | Pre-load guard and Python API | Reach | Medium | High | S | Done, #23 |
+| 10 | Template dataflow analysis | Detection | Medium | High | M | Done, #19 |
 | 11 | Signature verification | Supply chain | High | Medium | L | Later |
 | 12 | Deep weight checks | Detection | Medium | High | L | Later |
 | 13 | Template fingerprints | Supply chain | Medium | High | M | Later |
