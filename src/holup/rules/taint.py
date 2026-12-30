@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 
 from jinja2 import nodes
 
+from holup.rules.fold import fold
+
 CONTENT_NAMES = frozenset({"content", "text", "prompt", "query", "user_content", "user_message"})
 CONTENT_KEYS = frozenset({"content", "text"})
 TEST_METHODS = frozenset({"startswith", "endswith", "find", "rfind", "count", "index"})
@@ -43,19 +45,6 @@ def subtree(node: nodes.Node, kind: type | tuple[type, ...]) -> Iterator[nodes.N
     if isinstance(node, kind):
         yield node
     yield from node.find_all(kind)
-
-
-def fold(node: nodes.Node) -> str | None:
-    """Fold string constants joined with ~ or +. Anything else is unknown."""
-    if isinstance(node, nodes.Const):
-        return node.value if isinstance(node.value, str) else None
-    if isinstance(node, nodes.Concat):
-        parts = [fold(n) for n in node.nodes]
-        return None if None in parts else "".join(parts)  # type: ignore[arg-type]
-    if isinstance(node, nodes.Add):
-        left, right = fold(node.left), fold(node.right)
-        return left + right if left is not None and right is not None else None
-    return None
 
 
 def mentions_content(expr: nodes.Node) -> bool:
