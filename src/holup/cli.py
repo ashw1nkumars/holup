@@ -347,6 +347,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_remote_flags(bom)
 
+    san = sub.add_parser(
+        "sanitize", help="write a cleaned copy of a local GGUF file (the input is never changed)"
+    )
+    san.add_argument("file", metavar="FILE", help="a local GGUF file")
+    san.add_argument("--output", "-o", metavar="OUT", help="where to write the cleaned copy")
+    san.add_argument(
+        "--keep-tail",
+        action="store_true",
+        help="keep bytes after the last tensor (default: remove them, keeping the padding)",
+    )
+    san.add_argument(
+        "--remove-gaps",
+        action="store_true",
+        help="close unclaimed gaps between tensors by rewriting tensor offsets, alignment kept",
+    )
+    san.add_argument(
+        "--zero-unclaimed",
+        action="store_true",
+        help="overwrite bytes no tensor claims (padding and gaps) with zeros, offsets unchanged",
+    )
+    san.add_argument(
+        "--keep-invisible",
+        action="store_true",
+        help="do not strip invisible and bidirectional control characters from metadata strings",
+    )
+    san.add_argument(
+        "--template-file",
+        action="append",
+        default=[],
+        metavar="[NAME=]FILE",
+        help="replace a chat template with the text of FILE (NAME= picks a named template)",
+    )
+    san.add_argument(
+        "--template-from-upstream",
+        action="store_true",
+        help="replace chat templates with the upstream model's (needs network; see `provenance`)",
+    )
+    _add_upstream_flag(san)
+    san.add_argument(
+        "--dry-run", action="store_true", help="report what would change, write nothing"
+    )
+    san.add_argument("--force", action="store_true", help="replace OUT if it exists")
+    san.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="skip re-reading the finished file to check every byte against the plan",
+    )
+    san.add_argument("--format", choices=("text", "json"), default="text")
+    _add_remote_flags(san)
+
     verify = sub.add_parser("verify", help="check local files against a published SHA-256")
     verify.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory or store")
     expected = verify.add_mutually_exclusive_group()
@@ -858,6 +908,41 @@ def _cmd_bom(args: argparse.Namespace) -> int:
     return EXIT_USAGE if failed else EXIT_OK
 
 
+def _cmd_sanitize(args: argparse.Namespace) -> int:
+    from holup import sanitize as san
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    if args.upstream is not None and not args.template_from_upstream:
+        report_failure("--upstream needs --template-from-upstream")
+        return EXIT_USAGE
+    if args.template_from_upstream and args.template_file:
+        report_failure("--template-file and --template-from-upstream cannot be combined")
+        return EXIT_USAGE
+    try:
+        path = san.check_target(args.file)
+        if args.template_from_upstream:
+            edits = san.templates_from_upstream(path, options, args.upstream, report_note)
+        else:
+            edits = tuple(san.template_from_file(spec) for spec in args.template_file)
+        settings = san.Options(
+            remove_tail=not args.keep_tail,
+            remove_gaps=args.remove_gaps,
+            zero_unclaimed=args.zero_unclaimed,
+            strip_invisible=not args.keep_invisible,
+            templates=edits,
+            verify=not args.no_verify,
+        )
+        plan = san.sanitize(path, args.output, settings, dry_run=args.dry_run, force=args.force)
+    except (san.SanitizeError, OSError) as exc:
+        report_failure(printable(str(exc), 400))
+        return EXIT_USAGE
+    render = san.render_json if args.format == "json" else san.render_text
+    sys.stdout.write(render(plan, args.dry_run))
+    return EXIT_FINDINGS if args.dry_run and plan.changed else EXIT_OK
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     from holup import verify
     from holup.stores import HF_CACHE, OLLAMA
@@ -1097,6 +1182,7 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "diff": _cmd_diff,
         "bom": _cmd_bom,
         "verify": _cmd_verify,
+        "sanitize": _cmd_sanitize,
         "stores": _cmd_stores,
         "policy": _cmd_policy,
         "rules": _cmd_rules,
