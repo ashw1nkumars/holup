@@ -362,7 +362,7 @@ def test_hf_failures_are_io_errors(server, capsys) -> None:
 def test_hf_empty_repo_has_no_gguf(server, capsys) -> None:
     server.add_repo("org", "docs", {"README.md": b"x"})
     code, _, err = run(capsys, "scan", "hf://org/docs")
-    assert code == EXIT_USAGE and "no .gguf files" in err
+    assert code == EXIT_USAGE and "no .gguf or .safetensors files" in err
 
 
 @pytest.mark.parametrize(

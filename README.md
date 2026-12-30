@@ -250,7 +250,7 @@ produce nothing.
 | HU705 | 4 KiB or more of random-looking data matching no format | medium |
 | HU706 | unclaimed bytes were not read (remote scan, tail check off or out of budget) | info |
 
-A payload finding replaces HU016 for its region, and HU202 and HU203 for a metadata value, so one
+A payload finding replaces HU016 (HU028 and HU029 for safetensors) for its region, and HU202 and HU203 for a metadata value, so one
 problem is reported once; HU016 still reports unclaimed bytes holup cannot identify. A local scan
 reads every region (hashing it in full, inspecting the first and last MiB). A remote scan fetches
 the unclaimed regions with extra range requests, at most `--max-tail-bytes` per file (default 2M,
@@ -265,6 +265,37 @@ browser scanner does the same with the same budget.
 holding offsets, lengths, SHA-256, entropy and what each piece was identified as. Nothing is run
 or unpacked. It exits `1` when it wrote something, `0` when there was nothing to carve, and works
 on local files only. `--max-region-bytes` cuts very long regions (default 256M) and marks them.
+
+### safetensors files
+
+Many GGUF files are converted from safetensors, and the same structural discipline applies. `scan`
+and `inspect` read a safetensors file by its `.safetensors` extension or by its header (a plausible
+length followed by the opening brace of the JSON), never by running anything. Only the header is
+read: a remote `hf://` or `https://` scan fetches the first MiB (more only for a larger header)
+and so costs about 1 MiB per shard, whatever the size of the weights. `hf://ORG/REPO` scans every
+`.gguf` and `.safetensors` file of a repository, and a glob such as `hf://ORG/REPO/model-*.safetensors`
+picks shards. The Hugging Face cache (`hf-cache://`) lists them too. The limits follow the
+reference implementation (huggingface/safetensors): a header of at most 100 MB, the dtypes it
+defines, offsets relative to the end of the header that are contiguous from zero, and no bytes
+after the last tensor.
+
+| rule | finding | severity |
+| --- | --- | --- |
+| HU021 | header length under 8 bytes, over 100 MB, or past the end of the file | high |
+| HU022 | header is not UTF-8 JSON of the expected shape | high |
+| HU023 | duplicate key in the header | medium |
+| HU024 | unknown dtype | medium |
+| HU025 | shape times dtype size is not the byte span | medium |
+| HU026 | offsets end before they start or past the end of the file | high |
+| HU027 | tensors overlap | high |
+| HU028 | bytes before the first tensor or between tensors | medium |
+| HU029 | bytes after the last tensor | medium |
+
+`__metadata__` values go through the metadata rules (URLs, invisible characters, base64 and
+executable blobs), and unclaimed bytes through the payload rules (HU701 to HU706), whose finding
+replaces HU028 or HU029 for the region. The GGUF-only rules (architecture, chat template,
+tokenizer, runtime) do not apply. `diff`, `bom`, `sanitize` and `carve` work on GGUF files only,
+and the in-browser scanner reads GGUF only.
 
 ### Instructions aimed at agents in a chat template
 

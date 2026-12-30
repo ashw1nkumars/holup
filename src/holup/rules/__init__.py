@@ -12,6 +12,7 @@ from holup.rules import (
     policy,
     provenance,
     runtime,
+    safetensors,
     signature,
     store,
     structure,
@@ -23,6 +24,7 @@ Check = Callable[[GGUFFile], list[Finding]]
 
 ALL_RULES: tuple[Rule, ...] = (
     structure.RULES
+    + safetensors.RULES
     + template.RULES
     + metadata.RULES
     + cardcheck.RULES
@@ -46,6 +48,14 @@ CHECKS: tuple[Check, ...] = (
     tokenizer.check,
     runtime.check,
 )
+SAFETENSORS_CHECKS: tuple[Check, ...] = (safetensors.check, metadata.check)
+
+
+def checks_for(gguf: GGUFFile) -> tuple[Check, ...]:
+    """The checks that apply to a file's format."""
+    if gguf.format == "safetensors":
+        return SAFETENSORS_CHECKS
+    return CHECKS
 
 
 def rule_by_id(rule_id: str) -> Rule | None:

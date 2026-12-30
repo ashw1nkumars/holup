@@ -16,6 +16,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   (https only, no redirects, 10 second timeout, never a token). HTTP 429 is retried with backoff.
   `examples/holup-watch.yml` is a scheduled workflow that commits the state file and opens or
   updates an issue.
+- safetensors header checks. `holup scan` and `holup inspect` read `.safetensors` files (by
+  extension or by header shape) next to GGUF: locally, in directories (`--by-magic` too), for
+  `hf://` repositories and globs including sharded models, and in the Hugging Face cache. Remote
+  scans read only the header with range requests, about 1 MiB per file. New structure rules
+  `HU021` (header length), `HU022` (invalid JSON or shape), `HU023` (duplicate key), `HU024`
+  (unknown dtype), `HU025` (shape and dtype against the byte span), `HU026` (offsets out of
+  range), `HU027` (overlap), `HU028` (gaps) and `HU029` (bytes after the last tensor). The
+  metadata rules cover `__metadata__` and the payload rules (`HU701` to `HU706`) cover unclaimed
+  bytes. `hf://ORG/REPO` now scans `.safetensors` files as well as `.gguf` files.
 - `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
   `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
   `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF
