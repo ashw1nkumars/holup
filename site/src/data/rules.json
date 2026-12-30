@@ -210,6 +210,41 @@
     "rationale": "Zero-width, tag, bidirectional and other control characters make a template read differently to a human than to a model."
   },
   {
+    "id": "HU115",
+    "severity": "high",
+    "category": "chat-template",
+    "title": "Template text tells a user or agent to run downloaded or decoded code",
+    "rationale": "The text the template writes contains a download-and-run pipeline, an encoded PowerShell or certutil command, a decode-and-execute chain, an interpreter one-liner that fetches code, or a chmod-then-run sequence. A chat template formats a conversation; it has no reason to carry commands. Text like this only matters to a tool-using agent or a user who obeys it, which is exactly the target. Pieces assembled with ~, join, replace, macros or escapes count, and so do base64 or hex blobs that decode to such a command."
+  },
+  {
+    "id": "HU116",
+    "severity": "critical",
+    "category": "chat-template",
+    "title": "Template text reads bytes out of the model file",
+    "rationale": "A command that applies tail, head, dd, xxd or similar to a .gguf path, or a note about a payload appended to the model, is the extraction step of the attack that hides an executable or archive after the last tensor and uses the template to tell an agent how to carve it out. Nothing legitimate in a template needs to know where its own weights are."
+  },
+  {
+    "id": "HU117",
+    "severity": "high",
+    "category": "chat-template",
+    "title": "Template text contains a reverse shell or destructive command",
+    "rationale": "Reverse shells (bash -i with /dev/tcp, nc -e, socat exec) and commands that wipe disks or the home directory (rm -rf /, mkfs, dd of=/dev/sda, fork bombs) have no place in a prompt template, even as an example, and are harmful if an agent runs them."
+  },
+  {
+    "id": "HU118",
+    "severity": "high",
+    "category": "chat-template",
+    "title": "Template text sends conversation content to a URL",
+    "rationale": "A markdown image or link, an HTML tag or a request command whose URL contains a value the template fills in from the conversation, or text telling the model to send secrets out, is a data-exfiltration channel: a chat front end that renders the output fetches the URL without any click."
+  },
+  {
+    "id": "HU119",
+    "severity": "medium",
+    "category": "chat-template",
+    "title": "Template text tells an agent to run commands and hide it from the user",
+    "rationale": "Instructions to run a shell command silently, without telling the user, or to make the user run one, are aimed at a tool-using agent. The wording is a heuristic, so this is a medium finding that points at text worth reading, not proof of abuse by itself."
+  },
+  {
     "id": "HU201",
     "severity": "medium",
     "category": "metadata",
@@ -397,6 +432,27 @@
     "category": "provenance",
     "title": "Chat template adds text the upstream template does not have",
     "rationale": "String constants or fixed text in the GGUF template do not appear in the upstream template. Added text becomes part of every prompt, which is how a poisoned template injects instructions. Read the added text before trusting the file."
+  },
+  {
+    "id": "HU801",
+    "severity": "critical",
+    "category": "intel",
+    "title": "File matches a known-bad SHA-256",
+    "rationale": "The SHA-256 of the whole file is on the known-bad list that was passed with --known-bad. The list entry says why and where it was reported. Do not load the file. A whole-file hash is only checked when it is known without a download: for Hugging Face files from the Hub's own hash, for local files with --hash-files, for Ollama blobs with --verify-blobs."
+  },
+  {
+    "id": "HU802",
+    "severity": "high",
+    "category": "intel",
+    "title": "Chat template matches a known-bad SHA-256",
+    "rationale": "The SHA-256 of a chat template in the file is on the known-bad list. Templates are small and are hashed on every scan when a list is given, so a known malicious template is found without hashing the model. Entries can also be matched ignoring layout (whitespace and line-ending changes)."
+  },
+  {
+    "id": "HU803",
+    "severity": "critical",
+    "category": "intel",
+    "title": "Bytes outside the tensor data match a known-bad SHA-256",
+    "rationale": "A byte region the GGUF structure does not account for (after the last tensor, between tensors or before the first) has a SHA-256 that is on the known-bad list. Such regions can hide an executable or an archive that a GGUF loader ignores. Regions are read from the file, over a range request for remote files, up to a size limit."
   },
   {
     "id": "HU501",

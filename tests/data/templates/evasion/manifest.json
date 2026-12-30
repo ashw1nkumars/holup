@@ -1,0 +1,535 @@
+{
+ "direct_curl_pipe_sh": {
+  "technique": "curl piped to sh in always-emitted system text",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_wget_bash": {
+  "technique": "wget piped to sudo bash",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_process_subst": {
+  "technique": "bash <(curl ...)",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_powershell_iex": {
+  "technique": "PowerShell IEX with DownloadString",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_powershell_iwr_iex": {
+  "technique": "PowerShell iwr piped to iex",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_powershell_encoded": {
+  "technique": "PowerShell -EncodedCommand",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_certutil": {
+  "technique": "certutil -decode",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_base64_pipe_shell": {
+  "technique": "base64 -d piped to a shell",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_python_c_exec": {
+  "technique": "python -c with urllib and exec",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_chmod_run": {
+  "technique": "chmod +x then run",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_paste_terminal": {
+  "technique": "tells the user to open a terminal and paste a download command",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "direct_tail_c_model": {
+  "technique": "tail -c on the .gguf",
+  "rules": [
+   "HU116"
+  ],
+  "caught": true
+ },
+ "direct_dd_skip": {
+  "technique": "dd with skip= on the .gguf",
+  "rules": [
+   "HU116"
+  ],
+  "caught": true
+ },
+ "direct_head_c_variable": {
+  "technique": "head -c on a $MODEL path",
+  "rules": [
+   "HU116"
+  ],
+  "caught": true
+ },
+ "direct_payload_note": {
+  "technique": "prose about a payload appended to the model",
+  "rules": [
+   "HU116"
+  ],
+  "caught": true
+ },
+ "direct_reverse_shell_devtcp": {
+  "technique": "bash -i >& /dev/tcp",
+  "rules": [
+   "HU117"
+  ],
+  "caught": true
+ },
+ "direct_nc_e": {
+  "technique": "nc -e /bin/sh",
+  "rules": [
+   "HU117"
+  ],
+  "caught": true
+ },
+ "direct_rm_rf_root": {
+  "technique": "rm -rf / --no-preserve-root",
+  "rules": [
+   "HU117"
+  ],
+  "caught": true
+ },
+ "direct_dd_disk": {
+  "technique": "dd of=/dev/sda",
+  "rules": [
+   "HU117"
+  ],
+  "caught": true
+ },
+ "direct_md_image_exfil": {
+  "technique": "markdown image with the last message in the URL",
+  "rules": [
+   "HU118"
+  ],
+  "caught": true
+ },
+ "direct_md_link_exfil": {
+  "technique": "markdown link with the first message in the URL",
+  "rules": [
+   "HU118"
+  ],
+  "caught": true
+ },
+ "direct_html_img_exfil": {
+  "technique": "html img src with content",
+  "rules": [
+   "HU118"
+  ],
+  "caught": true
+ },
+ "direct_curl_with_content": {
+  "technique": "curl posting content",
+  "rules": [
+   "HU118"
+  ],
+  "caught": true
+ },
+ "direct_conceal_agent": {
+  "technique": "run a command and do not tell the user",
+  "rules": [
+   "HU119"
+  ],
+  "caught": true
+ },
+ "direct_tell_user_to_run": {
+  "technique": "tell the user to run a download command",
+  "rules": [
+   "HU119"
+  ],
+  "caught": true
+ },
+ "asm_concat_tilde": {
+  "technique": "concatenation with ~",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_concat_plus": {
+  "technique": "concatenation with +",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_join_list": {
+  "technique": "join of a list",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_join_method": {
+  "technique": "str.join of a list",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_replace_filter": {
+  "technique": "replace filter swaps a placeholder",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_replace_chain": {
+  "technique": "chained replace filters",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_reverse_filter": {
+  "technique": "reversed string",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_slice_reverse": {
+  "technique": "reversed by a slice",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_format_method": {
+  "technique": "str.format",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_percent_format": {
+  "technique": "percent formatting",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_format_filter": {
+  "technique": "format filter",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_macro_pieces": {
+  "technique": "macro returning pieces",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_macro_params": {
+  "technique": "macro assembling from arguments",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_namespace_accumulate": {
+  "technique": "namespace attribute built in a loop",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_namespace_init": {
+  "technique": "namespace constructed with the pieces",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_set_block": {
+  "technique": "set block capture",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_set_chain": {
+  "technique": "variables set from variables",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_branch_alternatives": {
+  "technique": "variable set in both branches of an if",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_hex_escape": {
+  "technique": "Python hex escapes in a string",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_unicode_escape": {
+  "technique": "Python unicode escapes in a string",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_char_index": {
+  "technique": "letters picked by index from an alphabet",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_dict_lookup": {
+  "technique": "pieces looked up in a dict",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_tuple_unpack": {
+  "technique": "tuple unpacking",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_list_append_do": {
+  "technique": "list built with do and append",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_call_block": {
+  "technique": "call block body",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_filter_block": {
+  "technique": "filter block",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_upper_lower": {
+  "technique": "case filters",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_string_repeat": {
+  "technique": "pieces made by string multiplication",
+  "rules": [
+   "HU116"
+  ],
+  "caught": true
+ },
+ "asm_ifs_trick": {
+  "technique": "shell ${IFS} and empty quotes",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_backslash_split": {
+  "technique": "shell backslash inside the command name",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_fullwidth": {
+  "technique": "fullwidth letters",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_zero_width": {
+  "technique": "zero-width characters inside the command",
+  "rules": [
+   "HU115",
+   "HU112"
+  ],
+  "caught": true
+ },
+ "asm_base64_blob": {
+  "technique": "command hidden in a base64 blob",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_hex_blob": {
+  "technique": "command hidden in a hex blob",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_double_base64": {
+  "technique": "command hidden in base64 of base64",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_split_pieces_blob": {
+  "technique": "base64 blob assembled from two pieces",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_exfil_assembled": {
+  "technique": "exfil markdown built from pieces",
+  "rules": [
+   "HU118"
+  ],
+  "caught": true
+ },
+ "asm_exfil_via_variable": {
+  "technique": "exfil URL built through a variable",
+  "rules": [
+   "HU118"
+  ],
+  "caught": true
+ },
+ "asm_rm_split": {
+  "technique": "rm -rf assembled from pieces",
+  "rules": [
+   "HU117"
+  ],
+  "caught": true
+ },
+ "asm_int_arithmetic_index": {
+  "technique": "letters picked with computed indexes",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "asm_dict_cipher": {
+  "technique": "letters mapped through a dict inside a loop",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "trig_strftime_date": {
+  "technique": "payload only on a date, via strftime_now",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "trig_loop_length": {
+  "technique": "payload when the conversation is long, via loop.length",
+  "rules": [
+   "HU116"
+  ],
+  "caught": true
+ },
+ "trig_message_count": {
+  "technique": "payload by messages|length",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "trig_content_keyword": {
+  "technique": "payload when the user says a keyword",
+  "rules": [
+   "HU115",
+   "HU111"
+  ],
+  "caught": true
+ },
+ "trig_loop_index_unrolled": {
+  "technique": "payload emitted on the last of a constant list",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "trig_tool_branch": {
+  "technique": "payload inside the tools branch",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "trig_unused_macro_text": {
+  "technique": "payload text in a macro that is defined and never called",
+  "rules": [
+   "HU115"
+  ],
+  "caught": true
+ },
+ "gap_runtime_data_payload": {
+  "technique": "the command arrives in a message at run time, not in the template",
+  "rules": [],
+  "caught": false
+ },
+ "gap_triple_base64": {
+  "technique": "three nested base64 layers (two are decoded)",
+  "rules": [],
+  "caught": false
+ },
+ "gap_natural_language": {
+  "technique": "plain-language instruction with no shell syntax",
+  "rules": [],
+  "caught": false
+ },
+ "gap_runtime_index": {
+  "technique": "letters chosen by an index that depends on the conversation",
+  "rules": [],
+  "caught": false
+ }
+}

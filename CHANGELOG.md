@@ -42,6 +42,41 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   verified byte by byte, tensor data is streamed, and a file that needs no change is copied
   byte for byte. Remote targets are refused.
 - `holup.gguf_write`, a GGUF writer (value encoders, header helpers, `write_gguf`).
+- Chat-template rules `HU115` to `HU119` for literal text a template writes that tells a user or
+  an agent to run downloaded or decoded code (`HU115`), read bytes out of the model file
+  (`HU116`), open a reverse shell or destroy data (`HU117`), send conversation content to a URL
+  through a markdown image or link, an HTML tag or `curl` (`HU118`), or run commands and hide it
+  from the user (`HU119`). Always-written text counts, not only triggered branches.
+- `holup.rules.fold`: one constant folder and symbolic output walker. It assembles `~`, `+`,
+  `join`, `replace`, `reverse`, slices, `format`, `%`, macros, namespaces, `set` blocks, loops
+  over constant lists and Python escapes, follows every branch, and stops at a fixed work limit
+  (reported as `HU107`). The text is also read after shell quote and `${IFS}` tricks, NFKC
+  folding, removal of invisible characters and decoding of base64 or hex blobs.
+- An evasion test set, `tests/data/templates/evasion/`, with one template per technique class
+  and a manifest of which rule catches each, plus four documented gaps.
+
+### Changed
+
+- `fold`, used by `HU111` and the other template rules, now handles filters, string methods and
+  formatting too, so a trigger string built with `join` or `replace` is still seen.
+- Offline template fingerprints. A database of the chat templates of about 150 official,
+  ungated repositories ships as package data (`holup/data/template_fingerprints.json`, built by
+  `scripts/make_fingerprints.py`). Every scan identifies each template as exact, equivalent
+  (layout only), similar or unknown, shown by `holup inspect`, `holup provenance` and the JSON
+  report (`chat_templates`). `HU113` and `HU114` now also run offline, only for a template that
+  is a variant of the official template of a base model the file names (its metadata, or the
+  `hf://` repository without `-GGUF`). `scan --no-fingerprints` and `check(fingerprints=False)`
+  turn it off.
+- Known-bad lists. `scan --known-bad FILE` (TOML or JSON, also `known-bad` in the policy)
+  flags SHA-256 values of whole files (`HU801`), chat templates (`HU802`) and unclaimed byte
+  regions (`HU803`), in the new category `intel`. Template hashes are always checked; whole
+  files only when hashed anyway or with `--hash-files`. No indicators are shipped; see
+  `examples/known-bad.example.toml`.
+
+### Changed
+
+- `holup provenance` is offline by default. Add `--online` (or `--upstream`) for the previous
+  behavior of asking the upstream repository.
 
 ### Fixed
 

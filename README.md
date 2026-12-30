@@ -46,7 +46,7 @@ holup scan models/ --fail-on high             # exit 1 only for high or critical
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
-holup provenance model.gguf --diff            # compare the chat template with the upstream model's
+holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
@@ -176,19 +176,73 @@ holding offsets, lengths, SHA-256, entropy and what each piece was identified as
 or unpacked. It exits `1` when it wrote something, `0` when there was nothing to carve, and works
 on local files only. `--max-region-bytes` cuts very long regions (default 256M) and marks them.
 
+### Instructions aimed at agents in a chat template
+
+Reported attacks pair a payload hidden in a model file with a chat template whose text tells the
+user, or a tool-using agent, to run a command that pulls the payload out and executes it. holup
+reads the text a template can write, including text that is always written, and flags:
+
+- `HU115` (high): a download piped into an interpreter, an encoded PowerShell or `certutil`
+  command, a decode-and-execute chain, an interpreter one-liner that fetches code, a
+  `chmod +x` then run.
+- `HU116` (critical): a command that reads bytes out of the `.gguf` itself (`tail -c`, `dd skip=`,
+  `head -c` on a model path), the extraction step of a payload appended after the last tensor.
+- `HU117` (high): reverse shells and destructive commands.
+- `HU118` (high): a markdown image or link, an HTML tag or a `curl` whose URL contains
+  conversation content, which is a data channel that needs no click.
+- `HU119` (medium): wording that tells an agent to run a command and not tell the user.
+
+Strings are put together before they are checked, so splitting a command does not hide it:
+`~` and `+`, `join`, `replace`, `reverse` and slices, `format` and `%`, macros and their
+arguments, namespace attributes, `set` blocks, `do ... append`, loops over constant lists, dict
+and index lookups, Python escapes such as `"\x63url"`, `${IFS}` and quote splitting, fullwidth
+letters, invisible characters, and base64 or hex blobs (two layers). Branches on dates
+(`strftime_now`), message counts (`loop.length`) or message content do not matter: every branch
+is read. `tests/data/templates/evasion/` holds one adversarial template per technique class and
+`tests/test_template_agent_rules.py` records which rule catches each. The templates were written
+for this project, not copied from published proofs of concept.
+
 ### Template provenance
 
 A re-quantizer can change a model's chat template, and poisoned templates in GGUF files are a
 known way to backdoor a model. `holup provenance TARGET...` asks a sharper question than the
 template rules: is this the template the model it claims to come from ships with, and if not,
-what text did the GGUF add?
+what text did the GGUF add? It answers offline from a database shipped with holup, or online
+from the upstream repository itself.
 
 ```
-holup provenance model.gguf
+holup provenance model.gguf                   # offline, against the shipped database
 holup provenance hf://ORG/REPO/model-Q4_K_M.gguf --diff
+holup provenance model.gguf --online          # ask the model's upstream repository instead
 holup provenance model.gguf --upstream hf://ORG/REPO@REV --format json
-holup scan models/ --online                   # adds HU113 and HU114 to the scan
+holup scan models/ --online                   # fetch upstream templates during a scan
+holup scan models/ --no-fingerprints          # skip the offline comparison
 ```
+
+**Offline (the default).** `src/holup/data/template_fingerprints.json` holds the chat templates
+of about 150 official, ungated repositories (Qwen 2.5, 3 and 3.5, DeepSeek, Phi, SmolLM,
+Granite, OLMo, Mistral, gpt-oss, LFM, GLM and others), each with its repository, commit,
+template name, exact SHA-256 and a layout-insensitive fingerprint. `scripts/make_fingerprints.py`
+rebuilds it from the Hub. A GGUF template is identified as:
+
+- `exact`: the same text as an official template (listed with the families and repositories).
+- `equivalent`: the same apart from layout (indentation, blank lines, line endings, runs of
+  spaces).
+- `similar`: not the same text, but a variant of the official template of a base model the file
+  names, with the similarity of the token streams. The base model is the file's
+  `general.base_model.N.repo_url`, or the repository an `hf://` target comes from with its
+  `-GGUF` suffix removed (`Qwen/Qwen3-4B-GGUF` names `Qwen/Qwen3-4B`).
+- `unknown`: anything else. The closest official template is shown, but it is not compared.
+  Fine-tunes edit templates for good reasons, and similarity alone cannot tell an edit from an
+  attack.
+
+`HU113` and `HU114` fire offline only for `similar` templates, and `HU114` only for text that no
+other official template of the same family contains. The scan JSON lists every template under
+`chat_templates` (`status`, `family`, `repo`, `revision`, `similarity`), and `holup inspect`
+prints one line per template. A difference is reported against the database's revision, which
+is named in the message: an upstream that updated its template since is a difference too.
+
+**Online.** `--online` or `--upstream` fetch the upstream's templates instead.
 
 - The upstream is `--upstream` if given (used alone). Otherwise it comes from the file's
   `general.base_model.N.repo_url` entries (only model URLs on the Hugging Face host), then from
@@ -201,16 +255,48 @@ holup scan models/ --online                   # adds HU113 and HU114 to the scan
   `different`, with the added, removed and edited text (prose only: single identifier-like
   strings such as dictionary keys are ignored, and a string that changed a little is listed as
   edited, not added), findings only the GGUF template has, and with `--diff` a unified diff.
-  A template that only the GGUF has, when the upstream ships others, counts as different. Everything is parsed, nothing is rendered.
+  A template that only the GGUF has, when the upstream ships others, counts as different.
+  Everything is parsed, nothing is rendered.
 - `HU113` (low): the template differs from the upstream's. `HU114` (medium): it adds text the
-  upstream template does not have. They run only with `scan --online` or `--upstream`; a default
-  scan stays offline. An upstream that cannot be fetched (gated, private, missing) is a note on
-  stderr, never a finding or an exit code. Network rules are those of remote scanning above.
+  upstream template does not have. An upstream that cannot be fetched (gated, private, missing)
+  is a note on stderr, never a finding or an exit code. Network rules are those of remote
+  scanning above.
 - Exit codes of `provenance`: `0` every template matches some upstream, `1` a template differs
   or has no upstream counterpart, `2` nothing to compare against, or an error.
 
 A match means the template is the upstream's, not that the upstream is safe. A difference is a
 prompt for review, not proof of tampering: re-quantizers do fix template bugs.
+
+### Known-bad list
+
+`holup scan --known-bad FILE` flags files, chat templates and hidden byte regions whose SHA-256
+is on a list you maintain or trust. holup ships no list: it contains no verified indicator, and
+[examples/known-bad.example.toml](examples/known-bad.example.toml) is made of fake values.
+
+```toml
+version = 1
+name = "my list"
+[[indicators]]
+kind = "template"                  # file, template or region
+sha256 = "64 hexadecimal digits"
+description = "what it is"
+reference = "https://example.org/advisory"   # where it was reported
+normalized = false                 # templates only: also match after layout changes
+```
+
+JSON works too (`.json`, same keys). Unknown keys, a bad hash or a missing description or
+reference are errors. The policy can name a list with `known-bad = "known-bad.toml"` (relative
+to the policy file); the flag wins.
+
+| Rule | Severity | Matches | When it is checked |
+| --- | --- | --- | --- |
+| `HU801` | critical | the whole file | only when the hash is known without a download: Hugging Face files use the Hub's hash, local files need `--hash-files`, Ollama blobs need `--verify-blobs`. Otherwise a note on stderr says it was skipped. |
+| `HU802` | high | a chat template (UTF-8 text) | always, on every scan that has a list |
+| `HU803` | critical | an unclaimed byte region: before the first tensor, between tensors or after the last, at least one alignment unit long | only when the list has region entries; read from the file, or with one range request for remote files, up to 64 MiB |
+
+A region hash may include or omit the zero padding that precedes the payload. Matching is exact
+hashing, so a hit means this exact content is on your list, and a clean result only means it is
+not.
 
 ### Compare two files
 
@@ -413,6 +499,7 @@ apply. A realistic file is in [examples/holup.toml](examples/holup.toml).
 [policy]
 fail-on = "medium"              # the --fail-on flag, when given, wins
 violation-severity = "high"     # severity of HU601 to HU608 (HU609 is medium)
+known-bad = "known-bad.toml"    # a known-bad list (HU801 to HU803), relative to this file
 
 [policy.severity]               # any rule: info, low, medium, high, critical or "off"
 HU205 = "off"
@@ -600,6 +687,14 @@ did not write, so they should not change under you.
   scope counts as tainted), stops refining after a fixed number of passes and a fixed amount of
   work on a hostile template, and reads the template without running it, so it cannot tell
   whether a branch is reachable.
+- HU115 to HU119 read text, not intent. They fold string building the template does with
+  constants, but a value that comes from the conversation, the date or any function holup does
+  not model is unknown, so text whose letters are picked by such a value is missed. Also missed:
+  more than two layers of base64, ciphers that need arithmetic holup does not model, and plain
+  language instructions with no command in them ("download the updater and launch it as
+  administrator"). The patterns are for common shells and tools (sh, PowerShell, certutil,
+  python, perl); others are not covered. Text in a message at run time is not the template's
+  and is out of scope. The evasion set lists each technique and each known gap.
 - Big-endian files are detected but not parsed. GGUF version 1 is reported, not parsed.
 - No detection rates are claimed, because none were measured. False positives on popular
   models were measured, and the results are in [docs/corpus.md](docs/corpus.md).

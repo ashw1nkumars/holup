@@ -12,20 +12,36 @@ from pathlib import Path
 
 from holup.baseline import Baseline, apply_baseline
 from holup.engine import ScanResult, scan_path, scan_remote
-from holup.findings import Severity
+from holup.findings import Finding, Severity
 from holup.gguf import ByteCapReached, GGUFFile, Limits
 from holup.ignore import IgnoreRules, load_ignore
+from holup.knownbad import (
+    MAX_REGION_BYTES,
+    Indicator,
+    KnownBad,
+    Region,
+    load_known_bad,
+    region_digests,
+    template_matches,
+    unclaimed_regions,
+)
+from holup.ollama import sha256_file
 from holup.policy import Policy, apply_policy, apply_suppressions, discover, load_policy
-from holup.provenance import ProvenanceReport
+from holup.provenance import ProvenanceReport, label
 from holup.remote import (
     HfTarget,
+    HubListing,
     RemoteFile,
     RemoteOptions,
+    fetch_range,
+    hf_blobs,
     hf_files,
     is_remote,
     parse_hf,
     url_file,
 )
+from holup.rules.intel import FILE_MATCH, REGION_MATCH, TEMPLATE_MATCH
+from holup.rules.template import TEMPLATE_KEY, extract_templates
 from holup.stores import StoreItem, expand_store, has_gguf_magic, is_store, store_findings
 from holup.textutil import printable
 
@@ -106,7 +122,9 @@ def scan_item(
         else:
             result = scan_path(item.path, limits, header_hash=header_hash)
         result.path = item.display
-        result.findings.extend(store_findings(item, verify, on_hash))
+        digests: dict[str, str] = {}
+        result.findings.extend(store_findings(item, verify, on_hash, digests))
+        result.file_sha256 = digests.get(item.display)
         if ignore is not None:
             kept = [f for f in result.findings if not ignore.suppresses(f, item.display)]
             result.suppressed = len(result.findings) - len(kept)
@@ -172,6 +190,167 @@ def add_provenance(
     return report, None
 
 
+def source_repo(item: "Item") -> str | None:
+    """ORG/REPO a file is known to come from, or None."""
+    found = policy_source(item)
+    return found[len("hf://") :] if found else None
+
+
+def add_offline_provenance(
+    result: ScanResult, ignore: IgnoreRules | None, source: str | None = None
+) -> ProvenanceReport:
+    """Identify the chat templates against the offline database and add HU113 and HU114 for a
+    confident difference. Needs no network."""
+    from holup.provenance import check_offline, provenance_findings
+
+    report = check_offline(result.gguf, path=result.path, source_repo=source)
+    result.identities = report.identities
+    findings = provenance_findings(report)
+    if ignore is not None:
+        kept = [f for f in findings if not ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+    return report
+
+
+def identify_templates(result: ScanResult, source: str | None = None) -> None:
+    """Fill `result.identities` without adding findings."""
+    from holup.fingerprints import identify
+
+    result.identities = identify(result.gguf, source_repo=source)
+
+
+# ---------------------------------------------------------------------------------------------
+# The known-bad list.
+
+
+def resolve_known_bad(
+    value: "KnownBad | str | Path | None", policy: Policy | None
+) -> KnownBad | None:
+    """The list in force: an explicit one, else the policy's `known-bad`. Raises KnownBadError."""
+    if isinstance(value, KnownBad):
+        return value
+    if value:
+        return load_known_bad(value)
+    if policy is not None and policy.known_bad:
+        return load_known_bad(policy.base / policy.known_bad)
+    return None
+
+
+def _hit_message(what: str, hit: Indicator) -> str:
+    return (
+        f"{what} matches known-bad {hit.sha256[:12]}: {printable(hit.description, 200)} "
+        f"(reference: {printable(hit.reference, 200)})"
+    )
+
+
+def _region_bytes(item: Item, region: Region, options: RemoteOptions) -> bytes:
+    if isinstance(item, RemoteFile):
+        return fetch_range(item.url, options, region.start, region.size)
+    path = item.path if isinstance(item, StoreItem) else item
+    if path is None:
+        raise OSError("no file to read")
+    with open(path, "rb") as handle:
+        handle.seek(region.start)
+        data = handle.read(region.size)
+    if len(data) != region.size:
+        raise OSError("the file is shorter than its header says")
+    return data
+
+
+def _file_digest(
+    item: Item,
+    result: ScanResult,
+    settings: "ScanSettings",
+    hub: dict[tuple[str, str, str], object],
+) -> str | None:
+    """The SHA-256 of the whole file if it is known without a download, or if the user asked
+    for local files to be hashed."""
+    if result.file_sha256:
+        return result.file_sha256
+    if isinstance(item, RemoteFile):
+        if item.repo is None or item.path is None:
+            return None
+        key = (item.repo.org, item.repo.repo, item.repo.revision)
+        if key not in hub:
+            try:
+                hub[key] = hf_blobs(item.repo, settings.options)
+            except OSError:
+                hub[key] = None
+        listing = hub[key]
+        found = listing.files.get(item.path) if isinstance(listing, HubListing) else None
+        return found.sha256 if found is not None else None
+    path = item.path if isinstance(item, StoreItem) else item
+    if settings.hash_files and path is not None:
+        try:
+            return sha256_file(path)
+        except OSError:
+            return None
+    return None
+
+
+def add_known_bad(
+    result: ScanResult,
+    item: Item,
+    known: KnownBad,
+    settings: "ScanSettings",
+    hub: dict[tuple[str, str, str], object],
+    notes: set[str],
+) -> None:
+    """Check templates (always), unclaimed regions and the whole file against the list."""
+    findings: list[Finding] = []
+    shown = printable(result.path, 200)
+    for key, source, offset in extract_templates(result.gguf):
+        hit = template_matches(known, source)
+        if hit is not None:
+            name = label(key[len(TEMPLATE_KEY) :].lstrip("."))
+            findings.append(
+                TEMPLATE_MATCH.finding(_hit_message(f"template {name}", hit), key, offset)
+            )
+    if known.regions:
+        for region in unclaimed_regions(result.gguf):
+            limit = min(MAX_REGION_BYTES, settings.options.max_bytes)
+            if region.size > limit:
+                notes.add(
+                    f"{shown}: {region.size} bytes {region.where} are over the {limit} "
+                    "byte limit, not checked against the known-bad list"
+                )
+                continue
+            try:
+                data = _region_bytes(item, region, settings.options)
+            except OSError as exc:
+                notes.add(
+                    f"{shown}: could not read the bytes {region.where}: {printable(str(exc), 100)}"
+                )
+                continue
+            for digest in region_digests(data):
+                hit = known.regions.get(digest)
+                if hit is not None:
+                    what = f"{region.size} bytes {region.where}"
+                    findings.append(
+                        REGION_MATCH.finding(_hit_message(what, hit), None, region.start)
+                    )
+                    break
+    if known.files:
+        digest = _file_digest(item, result, settings, hub)
+        if digest is None:
+            notes.add(
+                f"{shown}: not hashed, so whole-file known-bad entries were not checked "
+                "(--hash-files hashes local files in full)"
+            )
+        else:
+            result.file_sha256 = digest
+            hit = known.files.get(digest)
+            if hit is not None:
+                findings.append(FILE_MATCH.finding(_hit_message("the file", hit)))
+    if settings.ignore is not None:
+        kept = [f for f in findings if not settings.ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+
+
 def fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
     """Whether a file has a finding at or above its threshold: --fail-on, else the policy's
     (base, then overrides for the path), else medium."""
@@ -228,6 +407,9 @@ class ScanSettings:
     fail_on: str | None = None
     online: bool = False
     upstream: HfTarget | None = None
+    fingerprints: bool = True
+    known_bad: KnownBad | None = None
+    hash_files: bool = False
     by_magic: bool = False
     verify_blobs: bool = False
     on_hash: Callable[[StoreItem], None] | None = None
@@ -264,6 +446,8 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
     """
     outcome = Outcome()
     options = settings.options
+    hub: dict[tuple[str, str, str], object] = {}
+    known_notes: set[str] = set()
 
     def failing(target: str) -> Say:
         def fail(message: str) -> None:
@@ -289,15 +473,23 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
                 continue
             report, reason = None, None
             if settings.runs_provenance:
+                if settings.fingerprints:
+                    identify_templates(result, source_repo(item))
                 report, reason = add_provenance(
                     result, item, settings.upstream, options, settings.ignore, settings.warn
                 )
+            elif settings.fingerprints:
+                add_offline_provenance(result, settings.ignore, source_repo(item))
+            if settings.known_bad is not None and not settings.known_bad.empty:
+                add_known_bad(result, item, settings.known_bad, settings, hub, known_notes)
             if settings.policy is not None:
                 apply_policy(
                     settings.policy, result, policy_source(item), report, reason, settings.ignore
                 )
                 apply_suppressions(settings.policy, result, settings.today)
             outcome.results.append(result)
+    for message in sorted(known_notes):
+        settings.note(message)
     if settings.baseline is not None:
         apply_baseline(settings.baseline, outcome.results)
     return outcome

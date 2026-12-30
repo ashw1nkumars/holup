@@ -483,9 +483,15 @@ def store_rows(by_magic: bool, note: Report) -> list[StoreRow]:
 
 
 def store_findings(
-    item: StoreItem, verify: bool, on_hash: Callable[[StoreItem], None] | None = None
+    item: StoreItem,
+    verify: bool,
+    on_hash: Callable[[StoreItem], None] | None = None,
+    digests: dict[str, str] | None = None,
 ) -> list[Finding]:
-    """The package findings (HU501 to HU504) that belong to this item."""
+    """The package findings (HU501 to HU504) that belong to this item.
+
+    When the blob is hashed, its SHA-256 is also stored in `digests` under `item.display`.
+    """
     findings: list[Finding] = []
     if item.package is not None:
         findings += package_findings(item.package)
@@ -496,6 +502,8 @@ def store_findings(
             actual = sha256_file(item.path)
         except OSError:
             return findings
+        if digests is not None:
+            digests[item.display] = actual
         if actual != item.digest:
             findings.append(mismatch(item.role, item.digest, actual))
     return findings

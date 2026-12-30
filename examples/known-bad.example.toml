@@ -1,0 +1,24 @@
+# An example known-bad list for `holup scan --known-bad`. EVERY VALUE BELOW IS FAKE: the hashes
+# are made up and match no real file, template or payload. holup ships no real indicators.
+version = 1
+name = "example list (fake values)"
+
+[[indicators]]
+kind = "file"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000001"
+description = "Example: a whole model file that was reported as malicious"
+reference = "https://example.invalid/advisories/0001"
+
+[[indicators]]
+kind = "template"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000002"
+description = "Example: a chat template that injects instructions"
+reference = "https://example.invalid/advisories/0002"
+# Also match this template after indentation, blank-line and line-ending changes.
+normalized = true
+
+[[indicators]]
+kind = "region"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000003"
+description = "Example: an executable appended after the last tensor"
+reference = "https://example.invalid/advisories/0003"
