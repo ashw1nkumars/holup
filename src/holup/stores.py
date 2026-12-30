@@ -75,6 +75,15 @@ def _env(name: str) -> Path | None:
     return Path(value).expanduser() if value else None
 
 
+def _llamacpp_default(home: Path) -> Path:
+    """llama.cpp's own default: LOCALAPPDATA on Windows, Library/Caches on macOS, XDG elsewhere."""
+    if sys.platform == "win32":
+        return (_env("LOCALAPPDATA") or home / "AppData" / "Local") / "llama.cpp"
+    if sys.platform == "darwin":
+        return home / "Library" / "Caches" / "llama.cpp"
+    return (_env("XDG_CACHE_HOME") or home / ".cache") / "llama.cpp"
+
+
 def store_roots(store: str) -> list[Path]:
     """Where a store lives on this machine, most current first."""
     home = Path.home()
@@ -86,12 +95,7 @@ def store_roots(store: str) -> list[Path]:
         hub, hf_home = _env("HF_HUB_CACHE"), _env("HF_HOME")
         return [hub or (hf_home / "hub" if hf_home else home / ".cache" / "huggingface" / "hub")]
     if store == LLAMACPP:
-        default = (
-            home / "Library" / "Caches" / "llama.cpp"
-            if sys.platform == "darwin"
-            else home / ".cache" / "llama.cpp"
-        )
-        return [_env("LLAMA_CACHE") or default]
+        return [_env("LLAMA_CACHE") or _llamacpp_default(home)]
     raise ValueError(f"unknown store {store!r}")
 
 

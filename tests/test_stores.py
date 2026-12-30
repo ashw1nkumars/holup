@@ -18,6 +18,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     fake = tmp_path / "home"
     fake.mkdir()
     monkeypatch.setenv("HOME", str(fake))
+    monkeypatch.setenv("USERPROFILE", str(fake))
+    monkeypatch.setenv("LOCALAPPDATA", str(fake / "AppData" / "Local"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     for name in ("OLLAMA_MODELS", "HF_HUB_CACHE", "HF_HOME", "LLAMA_CACHE"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
@@ -397,11 +400,28 @@ def test_llamacpp_cache(home, monkeypatch, tmp_path, capsys) -> None:
 
 
 @pytest.mark.parametrize(
-    ("platform", "tail"), [("darwin", "Library/Caches/llama.cpp"), ("linux", ".cache/llama.cpp")]
+    ("platform", "tail"),
+    [
+        ("darwin", "Library/Caches/llama.cpp"),
+        ("linux", ".cache/llama.cpp"),
+        ("win32", "AppData/Local/llama.cpp"),
+    ],
 )
 def test_llamacpp_default_root(home, monkeypatch, platform, tail) -> None:
     monkeypatch.setattr(stores.sys, "platform", platform)
     assert stores.store_roots("llamacpp") == [home / tail]
+
+
+def test_llamacpp_default_root_honours_xdg_cache_home(home, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(stores.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "xdg"))
+    assert stores.store_roots("llamacpp") == [tmp_path / "xdg" / "llama.cpp"]
+
+
+def test_llamacpp_windows_root_without_localappdata(home, monkeypatch) -> None:
+    monkeypatch.setattr(stores.sys, "platform", "win32")
+    monkeypatch.delenv("LOCALAPPDATA")
+    assert stores.store_roots("llamacpp") == [home / "AppData" / "Local" / "llama.cpp"]
 
 
 # Flags and the stores command

@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 
 import pytest
 
@@ -130,7 +131,10 @@ def test_hostile_text_never_reaches_the_terminal(tree, capsys) -> None:
     assert code == EXIT_FINDINGS
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root can read anything")
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="needs POSIX permission bits, and root can read anything",
+)
 def test_unreadable_file_is_an_io_error(tree, capsys) -> None:
     (tree / "locked.gguf").write_bytes(valid_model())
     (tree / "locked.gguf").chmod(0)
@@ -139,3 +143,17 @@ def test_unreadable_file_is_an_io_error(tree, capsys) -> None:
     finally:
         (tree / "locked.gguf").chmod(0o644)
     assert code == EXIT_USAGE and "cannot read" in err
+
+
+def test_unencodable_text_does_not_crash_a_legacy_console(monkeypatch) -> None:
+    import io
+
+    from holup import cli
+
+    raw = io.BytesIO()
+    console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(cli.sys, "stdout", console)
+    cli._safe_streams()
+    console.write("caf\u00e9 \u4e2d")
+    console.flush()
+    assert raw.getvalue() == b"caf\xe9 \\u4e2d"

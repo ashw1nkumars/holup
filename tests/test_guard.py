@@ -21,6 +21,9 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "AppData" / "Local"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     for name in ("OLLAMA_MODELS", "HF_HUB_CACHE", "HF_HOME", "LLAMA_CACHE"):
         monkeypatch.delenv(name, raising=False)
     for name in os.environ.copy():
@@ -140,7 +143,7 @@ def test_environment_variables_for_llama_programs(work) -> None:
 
 
 def test_ollama_names(work) -> None:
-    store = OllamaStore(Path(os.environ["HOME"]) / ".ollama" / "models")
+    store = OllamaStore(Path.home() / ".ollama" / "models")
     store.add_model("llama3.2", "1b", [("model", model_bytes("a"))])
     store.add_model("tiny", "latest", [("model", model_bytes("b"))])
     assert specs(["ollama", "run", "llama3.2:1b"]) == ["ollama://llama3.2:1b"]
@@ -257,7 +260,7 @@ def test_ollama_model_absent_from_the_store(work, capsys) -> None:
 
 
 def test_ollama_model_present(work, capsys) -> None:
-    store = OllamaStore(Path(os.environ["HOME"]) / ".ollama" / "models")
+    store = OllamaStore(Path.home() / ".ollama" / "models")
     store.add_model("tiny", "latest", [("model", WITH_URL)])
     code, _, err, runner = guard(capsys, "--", "ollama", "run", "tiny")
     assert code == EXIT_BLOCKED and runner.ran == [] and "ollama://tiny:latest" in err
@@ -355,7 +358,11 @@ def test_arguments_after_the_separator_are_not_holup_options(work, capsys) -> No
 
 
 def holup(work: Path, *argv: str) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "SYSTEMROOT")}
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k in ("PATH", "HOME", "USERPROFILE", "LOCALAPPDATA", "SYSTEMROOT")
+    }
     return subprocess.run(
         [sys.executable, "-m", "holup", *argv],
         cwd=work,
@@ -382,3 +389,20 @@ def test_blocked_model_really_does_not_run(work) -> None:
         work, "guard", "--target", "url.gguf", "--", sys.executable, "-c", "print('ran')"
     )
     assert result.returncode == 3 and "ran" not in result.stdout and "HU201" in result.stderr
+
+
+def test_windows_runs_the_child_and_returns_its_exit_code(monkeypatch) -> None:
+    import types
+
+    from holup import guard as guard_module
+
+    calls = []
+
+    def fake_run(argv, check):
+        calls.append(argv)
+        return types.SimpleNamespace(returncode=9)
+
+    monkeypatch.setattr(guard_module, "os", types.SimpleNamespace(name="nt"))
+    monkeypatch.setattr(guard_module.subprocess, "run", fake_run)
+    assert guard_module.execute_command(["tool", "-m", "x.gguf"]) == 9
+    assert calls == [["tool", "-m", "x.gguf"]]

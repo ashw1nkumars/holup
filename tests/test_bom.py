@@ -419,6 +419,9 @@ def test_ollama_blob_digest_is_reported_as_unverified_until_hashed(
     tmp_path, monkeypatch, capsys
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("OLLAMA_MODELS", raising=False)
     store = OllamaStore(tmp_path / ".ollama" / "models")
     data = model_bytes("o")
@@ -435,6 +438,9 @@ def test_ollama_blob_digest_is_reported_as_unverified_until_hashed(
 
 def test_a_tampered_ollama_blob_is_hashed_for_real(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.delenv("OLLAMA_MODELS", raising=False)
     store = OllamaStore(tmp_path / ".ollama" / "models")
     data = model_bytes("o")
@@ -452,6 +458,9 @@ def test_a_tampered_ollama_blob_is_hashed_for_real(tmp_path, monkeypatch, capsys
 
 def test_hf_cache_files_are_hashed_on_request(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     hf_repo(tmp_path / "hub", "org", "repo", "a" * 40, {"m.gguf": FULL})
     comp = component(bom(capsys, "hf-cache://org/repo"))
