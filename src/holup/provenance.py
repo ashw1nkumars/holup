@@ -38,6 +38,8 @@ from holup.rules.template import (
 from holup.textutil import printable
 
 MIN_LITERAL_CHARS = 8
+MIN_LETTER_SHARE = 0.6  # of the non-space characters
+MIN_SINGLE_WORD_LETTERS = 8
 MAX_DIFF_LINES = 200
 MAX_DIFF_INPUT_LINES = 4000
 MAX_UPSTREAMS = 8
@@ -49,6 +51,7 @@ MATCHING = (IDENTICAL, EQUIVALENT)
 
 _NAME_SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _LINE_NO = re.compile(r" at line \d+")
+_STRUCTURAL = re.compile(r"[{}\[\]:,\"=]")
 _KEY_LIKE = re.compile(r"[A-Za-z_][A-Za-z0-9_.:-]*")
 SIMILAR = 0.85  # ratio above which an added and a removed string count as one edited string
 MAX_PAIRING = 100  # strings per side considered for pairing
@@ -94,14 +97,29 @@ def normalize_template(text: str) -> str:
     return "\n".join(lines)
 
 
+def _is_prose(text: str) -> bool:
+    """Text a model could read as language: mostly letters, and at least two words (or one long
+    word with no structural punctuation, for scripts written without spaces). JSON-schema
+    fragments such as `,properties:{` are punctuation around one identifier and do not count."""
+    squeezed = "".join(text.split())
+    letters = sum(ch.isalpha() for ch in squeezed)
+    if not squeezed or letters / len(squeezed) < MIN_LETTER_SHARE:
+        return False
+    words = sum(sum(ch.isalpha() for ch in token) >= 2 for token in text.split())
+    if words >= 2:
+        return True
+    return letters >= MIN_SINGLE_WORD_LETTERS and not _STRUCTURAL.search(text)
+
+
 def template_literals(source: str) -> list[str] | None:
     """Significant literal text in a template, in order and without repeats.
 
     Role and special-token markers are removed first. Strings with fewer than eight characters
-    left, without a letter or digit, or that are one identifier-like token (a dictionary key or a
-    test argument, not prose) are ignored. None means the template did not parse.
+    left, that are not prose (see `_is_prose`) or that are one identifier-like token (a
+    dictionary key or a test argument) are ignored, and so is text only used in error messages
+    passed to raise_exception. None means the template did not parse.
     """
-    raw = string_literals(source)
+    raw = string_literals(source, with_errors=False)
     if raw is None:
         return None
     found: dict[str, None] = {}
@@ -109,7 +127,7 @@ def template_literals(source: str) -> list[str] | None:
         visible = visible_text(text)
         if (
             len(visible) >= MIN_LITERAL_CHARS
-            and any(ch.isalnum() for ch in visible)
+            and _is_prose(visible)
             and not _KEY_LIKE.fullmatch(visible)
         ):
             found.setdefault(visible)

@@ -186,17 +186,33 @@ def visible_text(text: str) -> str:
     return " ".join(MARKER_RE.sub("", text).split())
 
 
-def string_literals(source: str) -> list[str] | None:
+def _error_message_nodes(tree: nodes.Template) -> set[int]:
+    """Ids of every node inside the arguments of a raise_exception(...) call."""
+    inside: set[int] = set()
+    for call in tree.find_all(nodes.Call):
+        if isinstance(call.node, nodes.Name) and call.node.name == "raise_exception":
+            for arg in [*call.args, *(kw.value for kw in call.kwargs)]:
+                inside.add(id(arg))
+                inside.update(id(n) for n in arg.find_all(nodes.Node))
+    return inside
+
+
+def string_literals(source: str, *, with_errors: bool = True) -> list[str] | None:
     """Literal text in a template, in order: raw text, string constants and folded `~` joins.
 
-    The template is parsed, never rendered. None means it is too large or does not parse.
+    With `with_errors` False, text that only appears inside raise_exception(...) is left out:
+    it is never shown to the model. The template is parsed, never rendered. None means it is
+    too large or does not parse.
     """
     if len(source.encode("utf-8")) > MAX_TEMPLATE_BYTES:
         return None
     try:
         tree = parse_template(source)
         found: list[str] = []
+        skip = set() if with_errors else _error_message_nodes(tree)
         for node in tree.find_all((nodes.TemplateData, nodes.Const, nodes.Concat, nodes.Add)):
+            if id(node) in skip:
+                continue
             if isinstance(node, nodes.TemplateData):
                 found.append(node.data)
             else:
