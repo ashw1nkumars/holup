@@ -6,9 +6,19 @@ import http_fixture
 
 
 @pytest.fixture(autouse=True)
-def no_hf_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_ENDPOINT"):
+def no_hf_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None:
+    for name in (
+        "HF_TOKEN",
+        "HUGGING_FACE_HUB_TOKEN",
+        "HF_ENDPOINT",
+        "HF_TOKEN_PATH",
+        "HF_HUB_DISABLE_IMPLICIT_TOKEN",
+        "XDG_CACHE_HOME",
+    ):
         monkeypatch.delenv(name, raising=False)
+    home = tmp_path_factory.mktemp("home")  # never the real home, so no real token file
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HF_HOME", str(home / "hf"))
 
 
 @pytest.fixture

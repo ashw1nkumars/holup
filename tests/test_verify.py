@@ -260,12 +260,12 @@ def test_against_requires_a_repository_target(tmp_path, capsys) -> None:
 # Stores
 
 
-def test_hf_cache_snapshot_is_checked_against_the_hub_at_its_commit(
+def test_hf_cache_copies_without_links_are_checked_against_the_hub_at_the_commit(
     server, home, monkeypatch, capsys
 ) -> None:
     cache = home / "hub"
     monkeypatch.setenv("HF_HUB_CACHE", str(cache))
-    hf_repo(cache, "org", "repo", COMMIT, {"m.gguf": DATA, "sub/n.gguf": model_bytes("n")})
+    hf_repo(cache, "org", "repo", COMMIT, {"m.gguf": DATA, "sub/n.gguf": model_bytes("n")}, "copy")
     server.add_repo("org", "repo", {"m.gguf": DATA, "sub/n.gguf": model_bytes("n")}, COMMIT)
     code, doc = results(capsys, "hf-cache://org/repo")
     assert code == EXIT_OK and doc["summary"]["match"] == 2
@@ -287,7 +287,7 @@ def test_a_modified_cache_file_is_a_mismatch(server, home, monkeypatch, capsys) 
 def test_a_cache_commit_the_hub_does_not_know_is_not_verifiable(server, home, monkeypatch, capsys):
     cache = home / "hub"
     monkeypatch.setenv("HF_HUB_CACHE", str(cache))
-    hf_repo(cache, "org", "repo", COMMIT, {"m.gguf": DATA})
+    hf_repo(cache, "org", "repo", COMMIT, {"m.gguf": DATA}, "copy")
     server.add_repo("org", "repo", {"m.gguf": DATA}, "main")
     code, out, err = run(capsys, "verify", "hf-cache://org/repo")
     assert code == EXIT_USAGE and "404" in err
