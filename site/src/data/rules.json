@@ -383,5 +383,61 @@
     "category": "store",
     "title": "A layer does not match its digest",
     "rationale": "Ollama names each blob by the SHA-256 of its content and the manifest lists the same digest. When the content hashes to something else, the layer was changed after it was pulled, or the store is damaged. Text layers are always verified; GGUF blobs only with --verify-blobs, because hashing many gigabytes is slow."
+  },
+  {
+    "id": "HU601",
+    "severity": "high",
+    "category": "policy",
+    "title": "License is not allowed by the policy",
+    "rationale": "The file's `general.license` is outside the policy's allow list, on its deny list, or missing where the policy requires one. The value is compared after SPDX normalization and ignoring case. The license is what the uploader declared; holup does not check it against the model's real terms."
+  },
+  {
+    "id": "HU602",
+    "severity": "high",
+    "category": "policy",
+    "title": "Architecture is not allowed by the policy",
+    "rationale": "The file's `general.architecture` is outside the policy's allow list or on its deny list. Teams pin architectures to the ones their runtime has been tested with."
+  },
+  {
+    "id": "HU603",
+    "severity": "high",
+    "category": "policy",
+    "title": "Quantizer is not allowed by the policy",
+    "rationale": "The file's `general.quantized_by` is outside the policy's allow list, on its deny list, or not set. The field is free text written by whoever made the file, so it is a label to check, not an identity; pair it with a `sources` rule for remote files."
+  },
+  {
+    "id": "HU604",
+    "severity": "high",
+    "category": "policy",
+    "title": "Source is not allowed by the policy",
+    "rationale": "The Hugging Face repository the file comes from is outside the policy's allow list or on its deny list, or the policy requires a known source and the file has none. Only `hf://` targets and Hugging Face cache snapshots have a known source."
+  },
+  {
+    "id": "HU605",
+    "severity": "high",
+    "category": "policy",
+    "title": "File type is not allowed by the policy",
+    "rationale": "The file's `general.file_type` (its quantization, such as Q4_K_M) is outside the policy's allow list or on its deny list, or the field is missing or unknown while an allow list is set."
+  },
+  {
+    "id": "HU606",
+    "severity": "high",
+    "category": "policy",
+    "title": "File is larger than the policy allows",
+    "rationale": "The file is bigger than the policy's `max-size`. The size is the size of the whole file, known from the file system or the Hub without downloading it."
+  },
+  {
+    "id": "HU607",
+    "severity": "high",
+    "category": "policy",
+    "title": "Provenance requirement is not met",
+    "rationale": "The policy requires the chat template to match an upstream model's (`match`) or an upstream model to be known (`known`), and the comparison says otherwise. A requirement that cannot be checked, because no upstream was found or its template could not be read, is reported as not met: an unavailable check must not read as a pass."
+  },
+  {
+    "id": "HU608",
+    "severity": "high",
+    "category": "policy",
+    "title": "Required metadata is missing",
+    "rationale": "The policy requires `general.base_model.*` metadata, which says what the model was made from, and the file has none."
   }
 ]

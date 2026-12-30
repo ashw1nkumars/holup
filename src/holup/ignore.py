@@ -13,6 +13,20 @@ from holup.findings import Finding
 from holup.rules import rule_by_id
 
 
+def path_matches(glob: str | None, path: Path, base: Path) -> bool:
+    """Ignore-file matching: no glob matches all, no slash matches the name, else the path
+    relative to `base`."""
+    if glob is None:
+        return True
+    if "/" not in glob:
+        return fnmatch.fnmatchcase(path.name, glob)
+    try:
+        relative = path.resolve().relative_to(base.resolve())
+    except ValueError:
+        relative = path
+    return fnmatch.fnmatchcase(relative.as_posix(), glob)
+
+
 @dataclass(frozen=True)
 class IgnoreEntry:
     rule_id: str  # a rule id, or "*" for every rule
@@ -25,15 +39,7 @@ class IgnoreRules:
     base: Path = field(default_factory=Path.cwd)
 
     def _matches(self, glob: str | None, path: Path) -> bool:
-        if glob is None:
-            return True
-        if "/" not in glob:
-            return fnmatch.fnmatchcase(path.name, glob)
-        try:
-            relative = path.resolve().relative_to(self.base.resolve())
-        except ValueError:
-            relative = path
-        return fnmatch.fnmatchcase(relative.as_posix(), glob)
+        return path_matches(glob, path, self.base)
 
     def suppresses(self, finding: Finding, path: str | Path) -> bool:
         target = Path(path)

@@ -2,7 +2,16 @@ from collections.abc import Callable
 
 from holup.findings import Finding, Rule
 from holup.gguf import GGUFFile
-from holup.rules import consistency, metadata, provenance, store, structure, template, tokenizer
+from holup.rules import (
+    consistency,
+    metadata,
+    policy,
+    provenance,
+    store,
+    structure,
+    template,
+    tokenizer,
+)
 
 Check = Callable[[GGUFFile], list[Finding]]
 
@@ -14,6 +23,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + tokenizer.RULES
     + provenance.RULES
     + store.RULES
+    + policy.RULES
 )
 CHECKS: tuple[Check, ...] = (
     structure.check,

@@ -13,7 +13,18 @@ from holup.ggml_types import GGML_TYPES
 from holup.gguf import ByteCapReached, GGUFFile, Limits
 from holup.ignore import IgnoreRules, load_ignore
 from holup.ollama import sha256_file
+from holup.policy import (
+    STARTER,
+    Policy,
+    PolicyError,
+    apply_policy,
+    discover,
+    effective_dict,
+    effective_toml,
+    load_policy,
+)
 from holup.progress import Meter
+from holup.provenance import ProvenanceReport
 from holup.remote import (
     HfTarget,
     HubListing,
@@ -140,6 +151,16 @@ def _add_by_magic_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_policy_flags(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--policy",
+        metavar="FILE",
+        help="policy file (default: holup.toml, else [tool.holup] in pyproject.toml)",
+    )
+    group.add_argument("--no-policy", action="store_true", help="ignore any policy file")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="holup",
@@ -167,13 +188,13 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--format", choices=FORMATS, default="text")
     scan.add_argument(
         "--fail-on",
-        default="medium",
         metavar="SEVERITY",
         help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
-        "high, critical or none",
+        "high, critical or none; overrides the policy's fail-on",
     )
     scan.add_argument("--output", help="write the report to this file instead of stdout")
     scan.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
+    _add_policy_flags(scan)
     scan.add_argument(
         "--online",
         action="store_true",
@@ -187,6 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
     inspect.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
+    _add_policy_flags(inspect)
     _add_remote_flags(inspect)
 
     template = sub.add_parser("template", help="analyze the chat templates in a file")
@@ -250,6 +272,14 @@ def build_parser() -> argparse.ArgumentParser:
     stores.add_argument("--format", choices=("text", "json"), default="text")
     _add_by_magic_flag(stores)
 
+    policy = sub.add_parser("policy", help="validate a policy file or write a starter one")
+    policy_sub = policy.add_subparsers(dest="policy_command")
+    check = policy_sub.add_parser("check", help="validate a policy and print it with defaults")
+    check.add_argument("--policy", metavar="FILE", help="policy file (default: discovered)")
+    check.add_argument("--format", choices=("text", "json"), default="text")
+    init = policy_sub.add_parser("init", help="print a commented starter policy")
+    init.add_argument("--output", help="write to this file; refuses to overwrite it")
+
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
     rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
@@ -261,9 +291,14 @@ def _finding_line(f: Finding) -> str:
     return f"  {f.rule_id} {f.severity.label:<8} {f.message}{where}"
 
 
-def _print_inspect(result: ScanResult) -> None:
+def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
     g = result.gguf
     print(f"file:     {result.path}")
+    if policy is not None:
+        extra = ""
+        if policy.require.provenance:
+            extra = " (the provenance requirement needs `scan`, not checked here)"
+        print(f"policy:   {printable(policy.origin, 200)}{extra}")
     print(f"size:     {g.size} bytes")
     if result.fetched is not None:
         print(f"fetched:  {human_size(result.fetched)} of {human_size(g.size)}")
@@ -368,6 +403,24 @@ def _scan_item(
     return scan_path(item, limits, ignore, header_hash)
 
 
+def _policy_source(item: Item) -> str | None:
+    """The hf://ORG/REPO a file is known to come from: hf:// targets and Hub cache files."""
+    if isinstance(item, RemoteFile) and item.repo is not None:
+        return f"hf://{item.repo.org}/{item.repo.repo}"
+    if isinstance(item, StoreItem) and item.hub is not None:
+        return f"hf://{item.hub.org}/{item.hub.repo}"
+    return None
+
+
+def _load_policy(args: argparse.Namespace) -> Policy | None:
+    """The policy in force: --policy, else discovered, unless --no-policy. Raises PolicyError."""
+    if args.no_policy:
+        return None
+    if args.policy:
+        return load_policy(args.policy)
+    return discover()
+
+
 def _scan_error(item: Item, exc: OSError) -> str:
     if isinstance(item, StoreItem):
         return f"{printable(item.display, 300)}: {exc.strerror or exc}"
@@ -407,8 +460,11 @@ def _add_provenance(
     args: argparse.Namespace,
     options: RemoteOptions,
     ignore: IgnoreRules | None,
-) -> None:
-    """Add HU113 and HU114 to a scan result. An unavailable upstream is a note, not a finding."""
+) -> tuple[ProvenanceReport | None, str | None]:
+    """Add HU113 and HU114 to a scan result. An unavailable upstream is a note, not a finding.
+
+    Returns the comparison, or None and the reason when it failed.
+    """
     from holup.provenance import OK, check_provenance, provenance_findings
 
     repo = item.repo if isinstance(item, RemoteFile) else None
@@ -418,8 +474,9 @@ def _add_provenance(
             result.gguf, options, path=result.path, explicit=args.upstream, repo=repo
         )
     except OSError as exc:
-        _report_failure(f"{shown}: provenance check failed: {printable(str(exc), 200)}")
-        return
+        reason = printable(str(exc), 200)
+        _report_failure(f"{shown}: provenance check failed: {reason}")
+        return None, reason
     for comp in report.comparisons:
         if comp.fetched.status != OK and comp.fetched.detail != "upstream has no chat template":
             ref = printable(comp.upstream.ref, 200)
@@ -432,17 +489,20 @@ def _add_provenance(
         result.suppressed += len(findings) - len(kept)
         findings = kept
     result.findings.extend(findings)
+    return report, None
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
-    threshold: Severity | None = None
     try:
-        if args.fail_on.lower() != "none":
-            threshold = Severity.parse(args.fail_on)
+        if args.fail_on is not None and args.fail_on.lower() != "none":
+            Severity.parse(args.fail_on)
         ignore = _load_ignore(args)
+        policy = _load_policy(args)
     except (ValueError, OSError) as exc:
         print(f"holup: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    if policy is not None:
+        _report_note(f"using policy {printable(policy.origin, 200)}")
     options = _remote_options(args)
     if options is None:
         return EXIT_USAGE
@@ -469,7 +529,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             size = human_size(item.size)
             print(f"holup: hashing {printable(item.display, 200)} ({size})", file=sys.stderr)
 
-    online = args.online or args.upstream is not None
+    online = (
+        args.online or args.upstream is not None or (policy is not None and policy.runs_provenance)
+    )
     results: list[ScanResult] = []
     for item in _expand(targets, options, True, fail, args.by_magic):
         try:
@@ -477,8 +539,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         except OSError as exc:
             fail(_scan_error(item, exc))
             continue
+        report, failed_reason = None, None
         if online:
-            _add_provenance(result, item, args, options, ignore)
+            report, failed_reason = _add_provenance(result, item, args, options, ignore)
+        if policy is not None:
+            apply_policy(policy, result, _policy_source(item), report, failed_reason, ignore)
         results.append(result)
     failed = bool(failures)
     report = render(results, args.format)
@@ -492,13 +557,26 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         sys.stdout.write(report)
     if failed:
         return EXIT_USAGE
-    hit = threshold is not None and any(
-        f.severity >= threshold for r in results for f in r.findings
-    )
+    hit = any(_fails(r, args.fail_on, policy) for r in results)
     return EXIT_FINDINGS if hit else EXIT_OK
 
 
-def _scan_all(args: argparse.Namespace) -> tuple[list[ScanResult], bool] | None:
+def _fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
+    """Whether a file has a finding at or above its threshold: --fail-on, else the policy's
+    (base, then overrides for the path), else medium."""
+    word = cli
+    if word is None and policy is not None:
+        word = policy.fail_on_for(result.path)
+    word = (word or "medium").lower()
+    if word == "none":
+        return False
+    threshold = Severity.parse(word)
+    return any(f.severity >= threshold for f in result.findings)
+
+
+def _scan_all(
+    args: argparse.Namespace, policy: Policy | None = None
+) -> tuple[list[ScanResult], bool] | None:
     """Scan the targets of inspect or template. None means the options were unusable."""
     options = _remote_options(args)
     if options is None:
@@ -513,21 +591,30 @@ def _scan_all(args: argparse.Namespace) -> tuple[list[ScanResult], bool] | None:
     results: list[ScanResult] = []
     for item in _expand(args.files, options, False, fail):
         try:
-            results.append(_scan_item(item, Limits(), None, options))
+            result = _scan_item(item, Limits(), None, options)
         except OSError as exc:
             fail(_scan_error(item, exc))
+            continue
+        if policy is not None:
+            apply_policy(policy, result, _policy_source(item))
+        results.append(result)
     return results, failed
 
 
 def _cmd_inspect(args: argparse.Namespace) -> int:
-    scanned = _scan_all(args)
+    try:
+        policy = _load_policy(args)
+    except PolicyError as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    scanned = _scan_all(args, policy)
     if scanned is None:
         return EXIT_USAGE
     results, failed = scanned
     for number, result in enumerate(results):
         if number:
             print()
-        _print_inspect(result)
+        _print_inspect(result, policy)
     return EXIT_USAGE if failed else EXIT_OK
 
 
@@ -882,6 +969,51 @@ def _cmd_stores(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _cmd_policy(args: argparse.Namespace) -> int:
+    if args.policy_command == "init":
+        return _policy_init(args)
+    if args.policy_command == "check":
+        return _policy_check(args)
+    print("holup: policy needs a subcommand: check or init", file=sys.stderr)
+    return EXIT_USAGE
+
+
+def _policy_check(args: argparse.Namespace) -> int:
+    try:
+        policy = load_policy(args.policy) if args.policy else discover()
+    except PolicyError as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if policy is None:
+        print(
+            "holup: no policy found: add holup.toml or a [tool.holup] table to pyproject.toml, "
+            "or pass --policy FILE (`holup policy init` writes a starter)",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    if args.format == "json":
+        sys.stdout.write(json.dumps(effective_dict(policy), indent=2, ensure_ascii=True) + "\n")
+    else:
+        sys.stdout.write(effective_toml(policy))
+    return EXIT_OK
+
+
+def _policy_init(args: argparse.Namespace) -> int:
+    if not args.output:
+        sys.stdout.write(STARTER)
+        return EXIT_OK
+    try:
+        with open(args.output, "x", encoding="utf-8") as handle:
+            handle.write(STARTER)
+    except FileExistsError:
+        print(f"holup: {args.output} exists, not overwriting it", file=sys.stderr)
+        return EXIT_USAGE
+    except OSError as exc:
+        print(f"holup: cannot write {args.output}: {exc.strerror or exc}", file=sys.stderr)
+        return EXIT_USAGE
+    return EXIT_OK
+
+
 def _cmd_rules(args: argparse.Namespace) -> int:
     if args.markdown:
         sys.stdout.write(rules_markdown())
@@ -917,6 +1049,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "bom": _cmd_bom,
         "verify": _cmd_verify,
         "stores": _cmd_stores,
+        "policy": _cmd_policy,
         "rules": _cmd_rules,
     }
     handler = handlers.get(args.command)
