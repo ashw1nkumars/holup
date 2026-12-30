@@ -67,6 +67,7 @@ describe("checksFor", () => {
       "consistency",
       "metadata",
       "structure",
+      "tokenizer",
     ]);
     expect(checks.find((c) => c.category === "chat-template")).toMatchObject({
       count: 1,
