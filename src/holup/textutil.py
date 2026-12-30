@@ -5,14 +5,15 @@ from collections import Counter
 URL_RE = re.compile(r"(?i)\b(?:https?|ftp|wss?)://\S+")
 
 
+def is_invisible(ch: str) -> bool:
+    """Zero-width, bidirectional, tag and other control characters, except newline, CR and tab."""
+    category = unicodedata.category(ch)
+    return category in ("Cf", "Zl", "Zp") or (category == "Cc" and ch not in "\n\r\t")
+
+
 def invisible_characters(text: str) -> Counter[str]:
     """Count zero-width, bidirectional, tag and other control characters, by code point."""
-    counts: Counter[str] = Counter()
-    for ch in text:
-        category = unicodedata.category(ch)
-        if category in ("Cf", "Zl", "Zp") or (category == "Cc" and ch not in "\n\r\t"):
-            counts[f"U+{ord(ch):04X}"] += 1
-    return counts
+    return Counter(f"U+{ord(ch):04X}" for ch in text if is_invisible(ch))
 
 
 def printable(text: str, limit: int = 80) -> str:
