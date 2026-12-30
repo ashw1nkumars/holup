@@ -460,6 +460,7 @@ def test_token_env_beats_every_file(tmp_path) -> None:
 def test_token_path_beats_hf_home_beats_default_home(tmp_path, monkeypatch) -> None:
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     _write(home / ".cache" / "huggingface" / "token", "default")
     assert _token({}) == "default"
     _write(tmp_path / "hf" / "token", "from_hf_home")
