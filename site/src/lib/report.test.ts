@@ -62,7 +62,12 @@ describe("checksFor", () => {
   it("lists every catalog category and flags failures", () => {
     const injected = all.find((s) => s.id === "injected")!;
     const checks = checksFor(injected.report.files[0].findings, catalog);
-    expect(checks.map((c) => c.category).sort()).toEqual(["chat-template", "metadata", "structure"]);
+    expect(checks.map((c) => c.category).sort()).toEqual([
+      "chat-template",
+      "consistency",
+      "metadata",
+      "structure",
+    ]);
     expect(checks.find((c) => c.category === "chat-template")).toMatchObject({
       count: 1,
       passed: false,
