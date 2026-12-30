@@ -51,6 +51,7 @@ holup scan --stores                           # models in Ollama, LM Studio, HF 
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
+holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
@@ -58,6 +59,48 @@ Exit codes: `0` clean, `1` findings at or above `--fail-on` (default `medium`), 
 error. Formats: `text`, `json`, `sarif` (SARIF 2.1.0, with a `security-severity` per rule).
 
 Limits are configurable with `--max-string-bytes`, `--max-array-length` and `--max-array-depth`.
+
+### Pre-load guard
+
+A scanner only protects you if it runs when the model loads. `holup guard` wraps the command
+that loads it: it finds the models on the command line, scans them with the normal pipeline
+(policy, ignore file, `--fail-on`, `--online`, remote options), and then runs the command or
+refuses.
+
+```
+holup guard -- llama-server -m ~/models/Qwen3.5-9B-Q6_K.gguf --port 8080
+holup guard -- llama-cli -hf unsloth/Qwen3.5-9B-GGUF:Q6_K     # scanned before llama.cpp downloads
+holup guard --dry-run -- ollama run llama3.2:1b                # show targets and decision only
+alias llama-server='holup guard -- llama-server'
+```
+
+- Found: `-m/--model`, `-md/--model-draft`, `--mmproj`, `--lora`, `--lora-scaled`,
+  `--control-vector`, `-mu/--model-url`, `-hf/--hf-repo ORG/REPO[:QUANT]` (with `-hff`), any other
+  argument ending in `.gguf`, `ollama run|pull|create NAME`, and for `llama*` programs the
+  `LLAMA_ARG_*` variables. `--target X` adds a target, `--no-discover` uses only those.
+- A clean result replaces the process with the command (on Windows it runs it and passes the exit
+  code on). A model that fails exits `3` and does not run the command. No model found, a model
+  that could not be scanned (a network error, or an Ollama model not yet pulled) exits `2`, because
+  a check that did not run is not a pass; `--allow-no-model` and `--allow-unscanned` override that,
+  the latter with a loud warning.
+- `-hf` is matched to the repository's files before llama.cpp fetches them, so a bad file is never
+  downloaded. The scan reads headers only: it does not cover the weights, or an `mmproj` file
+  llama.cpp adds on its own.
+
+### Python API
+
+```python
+import holup
+
+holup.require_clean("model.gguf")  # raises holup.UnsafeModelError, carrying the report
+report = holup.check("hf://ORG/REPO", policy=False, fail_on="high")
+print(report.ok, report.worst, [(f.file, f.rule_id) for f in report.findings])
+```
+
+`holup.check` takes the same targets and options as `scan` and returns a `Report` with `ok`,
+`findings`, `files`, `errors`, `worst`, `to_json()` and `to_sarif()` (the CLI's documents). It is
+typed, and importing `holup` stays cheap. See [docs/api.md](docs/api.md), including wrapping
+llama-cpp-python and a registry upload hook.
 
 ### Scan before you download
 

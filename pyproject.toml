@@ -82,6 +82,7 @@ include = [
     "/tests",
     "/scripts",
     "/docs/rules.md",
+    "/docs/api.md",
     "/examples",
     "/.pre-commit-hooks.yaml",
     "/action.yml",
