@@ -283,3 +283,20 @@ def test_the_shipped_database_identifies_an_official_template() -> None:
 def test_a_malformed_database_is_rejected(bad) -> None:
     with pytest.raises(fp.DatabaseError):
         parse_database(bad)
+
+
+def test_the_browser_scan_reports_what_the_cli_reports(db, work, capsys) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "browser_scan",
+        Path(__file__).resolve().parent.parent / "site" / "python" / "browser_scan.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    data = model(ADDED, BASED)
+    path = write(work, data)
+    _, out = run(capsys, "scan", "--no-policy", "--format", "json", path)
+    browser = json.loads(module.scan(data, len(data), path))["report"]
+    assert browser == json.loads(out)
