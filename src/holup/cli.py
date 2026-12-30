@@ -12,6 +12,7 @@ from holup.ggml_types import GGML_TYPES
 from holup.gguf import ByteCapReached, Limits
 from holup.ignore import IgnoreRules, load_ignore
 from holup.remote import (
+    HfTarget,
     RemoteFile,
     RemoteOptions,
     hf_files,
@@ -71,6 +72,28 @@ def _add_remote_flags(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _upstream_target(text: str) -> HfTarget:
+    """hf://ORG/REPO[@REV] for --upstream."""
+    if not text.lower().startswith("hf://"):
+        raise argparse.ArgumentTypeError("expected hf://ORG/REPO[@REVISION]")
+    try:
+        target = parse_hf(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    if target.pattern is not None:
+        raise argparse.ArgumentTypeError("expected a repository, without a file path")
+    return target
+
+
+def _add_upstream_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--upstream",
+        type=_upstream_target,
+        metavar="hf://ORG/REPO[@REV]",
+        help="compare chat templates with this repository instead of the one the file names",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="holup",
@@ -95,6 +118,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     scan.add_argument("--output", help="write the report to this file instead of stdout")
     scan.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
+    scan.add_argument(
+        "--online",
+        action="store_true",
+        help="compare chat templates with the upstream model's (needs network; see `provenance`)",
+    )
+    _add_upstream_flag(scan)
     scan.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
     scan.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
     scan.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
@@ -108,6 +137,19 @@ def build_parser() -> argparse.ArgumentParser:
     template.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
     template.add_argument("--show", action="store_true", help="print the template text, escaped")
     _add_remote_flags(template)
+
+    prov = sub.add_parser(
+        "provenance", help="compare a file's chat templates with the model it comes from"
+    )
+    prov.add_argument(
+        "targets", nargs="+", metavar="TARGET", help="a GGUF file, URL or hf:// target"
+    )
+    _add_upstream_flag(prov)
+    prov.add_argument("--format", choices=("text", "json"), default="text")
+    prov.add_argument(
+        "--diff", action="store_true", help="show the unified diff of changed templates"
+    )
+    _add_remote_flags(prov)
 
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
@@ -223,6 +265,39 @@ def _load_ignore(args: argparse.Namespace) -> IgnoreRules | None:
     return load_ignore(default) if default.is_file() else None
 
 
+def _add_provenance(
+    result: ScanResult,
+    item: Item,
+    args: argparse.Namespace,
+    options: RemoteOptions,
+    ignore: IgnoreRules | None,
+) -> None:
+    """Add HU113 and HU114 to a scan result. An unavailable upstream is a note, not a finding."""
+    from holup.provenance import OK, check_provenance, provenance_findings
+
+    repo = item.repo if isinstance(item, RemoteFile) else None
+    shown = printable(result.path, 200)
+    try:
+        report = check_provenance(
+            result.gguf, options, path=result.path, explicit=args.upstream, repo=repo
+        )
+    except OSError as exc:
+        _report_failure(f"{shown}: provenance check failed: {printable(str(exc), 200)}")
+        return
+    for comp in report.comparisons:
+        if comp.fetched.status != OK and comp.fetched.detail != "upstream has no chat template":
+            ref = printable(comp.upstream.ref, 200)
+            _report_failure(f"{shown}: upstream {ref} unavailable: {comp.fetched.detail}")
+    if report.ours and not report.comparisons:
+        _report_failure(f"{shown}: no upstream model found to compare the chat template with")
+    findings = provenance_findings(report)
+    if ignore is not None:
+        kept = [f for f in findings if not ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+
+
 def _cmd_scan(args: argparse.Namespace) -> int:
     threshold: Severity | None = None
     try:
@@ -242,12 +317,17 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         failures.append(message)
         _report_failure(message)
 
+    online = args.online or args.upstream is not None
     results: list[ScanResult] = []
     for item in _expand(args.paths, options, True, fail):
         try:
-            results.append(_scan_item(item, limits, ignore, options))
+            result = _scan_item(item, limits, ignore, options)
         except OSError as exc:
             fail(_scan_error(item, exc))
+            continue
+        if online:
+            _add_provenance(result, item, args, options, ignore)
+        results.append(result)
     failed = bool(failures)
     report = render(results, args.format)
     if args.output:
@@ -328,6 +408,40 @@ def _print_templates(result: ScanResult, show: bool) -> None:
             print("  " + printable(source, limit=20000))
 
 
+def _cmd_provenance(args: argparse.Namespace) -> int:
+    from holup.provenance import ProvenanceReport, check_provenance, render_json, render_text
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    failed = False
+
+    def fail(message: str) -> None:
+        nonlocal failed
+        failed = True
+        _report_failure(message)
+
+    reports: list[ProvenanceReport] = []
+    for item in _expand(args.targets, options, True, fail):
+        try:
+            result = _scan_item(item, Limits(), None, options)
+            repo = item.repo if isinstance(item, RemoteFile) else None
+            report = check_provenance(
+                result.gguf, options, path=result.path, explicit=args.upstream, repo=repo
+            )
+        except OSError as exc:
+            fail(_scan_error(item, exc))
+            continue
+        reports.append(report)
+    if reports:
+        render = render_json if args.format == "json" else render_text
+        sys.stdout.write(render(reports, args.diff))
+    if failed or not reports:
+        return EXIT_USAGE
+    codes = [r.exit_code for r in reports]
+    return EXIT_USAGE if EXIT_USAGE in codes else max(codes)
+
+
 def _cmd_rules(args: argparse.Namespace) -> int:
     if args.markdown:
         sys.stdout.write(rules_markdown())
@@ -358,6 +472,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "scan": _cmd_scan,
         "inspect": _cmd_inspect,
         "template": _cmd_template,
+        "provenance": _cmd_provenance,
         "rules": _cmd_rules,
     }
     handler = handlers.get(args.command)

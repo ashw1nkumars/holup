@@ -178,6 +178,33 @@ def extract_templates(gguf: GGUFFile) -> list[tuple[str, str, int]]:
     return found
 
 
+def visible_text(text: str) -> str:
+    """Text without role and special-token markers, whitespace collapsed."""
+    return " ".join(_MARKER_RE.sub("", text).split())
+
+
+def string_literals(source: str) -> list[str] | None:
+    """Literal text in a template, in order: raw text, string constants and folded `~` joins.
+
+    The template is parsed, never rendered. None means it is too large or does not parse.
+    """
+    if len(source.encode("utf-8")) > MAX_TEMPLATE_BYTES:
+        return None
+    try:
+        tree = _ENV.parse(source)
+        found: list[str] = []
+        for node in tree.find_all((nodes.TemplateData, nodes.Const, nodes.Concat, nodes.Add)):
+            if isinstance(node, nodes.TemplateData):
+                found.append(node.data)
+            else:
+                text = _fold(node)
+                if text is not None:
+                    found.append(text)
+        return found
+    except Exception:  # noqa: BLE001 - any parser failure means "not analyzed"
+        return None
+
+
 def _subtree(node: nodes.Node, kind: type | tuple[type, ...]) -> Iterator[nodes.Node]:
     """Like find_all, but the node itself counts."""
     if isinstance(node, kind):

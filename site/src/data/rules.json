@@ -264,5 +264,19 @@
     "category": "metadata",
     "title": "Invisible characters in a metadata string",
     "rationale": "Zero-width, tag and bidirectional control characters make a value read differently to a person than to a program or model."
+  },
+  {
+    "id": "HU113",
+    "severity": "low",
+    "category": "provenance",
+    "title": "Chat template differs from the upstream model's",
+    "rationale": "The GGUF carries a chat template that is not the one the model it comes from ships with. Re-quantizers do fix template bugs, so a difference is a prompt for review, not proof of tampering. A match means the template is the upstream's, not that the upstream is safe."
+  },
+  {
+    "id": "HU114",
+    "severity": "medium",
+    "category": "provenance",
+    "title": "Chat template adds text the upstream template does not have",
+    "rationale": "String constants or fixed text in the GGUF template do not appear in the upstream template. Added text becomes part of every prompt, which is how a poisoned template injects instructions. Read the added text before trusting the file."
   }
 ]

@@ -41,6 +41,7 @@ holup scan models/ --format sarif --output holup.sarif
 holup scan models/ --fail-on high             # exit 1 only for high or critical findings
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
 holup template model.gguf --show              # chat templates and their findings, text escaped
+holup provenance model.gguf --diff            # compare the chat template with the upstream model's
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
@@ -75,6 +76,42 @@ and an error for that target. It is never reported as a finding.
 - It still reads no tensor data. A clean remote scan says nothing about the weights, and the
   bytes you scanned are not pinned: download the file later and it could differ, so scan what you
   actually load.
+
+### Template provenance
+
+A re-quantizer can change a model's chat template, and poisoned templates in GGUF files are a
+known way to backdoor a model. `holup provenance TARGET...` asks a sharper question than the
+template rules: is this the template the model it claims to come from ships with, and if not,
+what text did the GGUF add?
+
+```
+holup provenance model.gguf
+holup provenance hf://ORG/REPO/model-Q4_K_M.gguf --diff
+holup provenance model.gguf --upstream hf://ORG/REPO@REV --format json
+holup scan models/ --online                   # adds HU113 and HU114 to the scan
+```
+
+- The upstream is `--upstream` if given (used alone). Otherwise it comes from the file's
+  `general.base_model.N.repo_url` entries (only model URLs on the Hugging Face host), then from
+  the `base_model` field of the model card for `hf://` targets. If there are several, the
+  template matches if it matches any of them.
+- The upstream's template is read from `chat_template.jinja`, `chat_template.json` or
+  `tokenizer_config.json` (first one that has one), and named templates also from
+  `additional_chat_templates/NAME.jinja`. Templates are paired by name. Each pair is `identical`,
+  `equivalent` (only line endings, trailing whitespace or outer blank lines differ) or
+  `different`, with the added, removed and edited text (prose only: single identifier-like
+  strings such as dictionary keys are ignored, and a string that changed a little is listed as
+  edited, not added), findings only the GGUF template has, and with `--diff` a unified diff.
+  A template that only the GGUF has, when the upstream ships others, counts as different. Everything is parsed, nothing is rendered.
+- `HU113` (low): the template differs from the upstream's. `HU114` (medium): it adds text the
+  upstream template does not have. They run only with `scan --online` or `--upstream`; a default
+  scan stays offline. An upstream that cannot be fetched (gated, private, missing) is a note on
+  stderr, never a finding or an exit code. Network rules are those of remote scanning above.
+- Exit codes of `provenance`: `0` every template matches some upstream, `1` a template differs
+  or has no upstream counterpart, `2` nothing to compare against, or an error.
+
+A match means the template is the upstream's, not that the upstream is safe. A difference is a
+prompt for review, not proof of tampering: re-quantizers do fix template bugs.
 
 ### Ignore file
 

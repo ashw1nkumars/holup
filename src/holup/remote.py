@@ -40,6 +40,10 @@ REMOTE_PREFIXES = ("https://", "http://", "hf://")
 class RemoteError(OSError):
     """A remote scan could not be completed. The message is safe to print."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # the HTTP status, when the server answered with one
+
 
 def is_remote(target: str) -> bool:
     return target.lower().startswith(REMOTE_PREFIXES)
@@ -210,11 +214,12 @@ def _http_error(resp: _Response, authed: bool) -> RemoteError:
         hint = " (private or gated? set HF_TOKEN)" if not authed else " (access denied)"
     elif resp.status == 429:
         hint = " (rate limited, try again later)"
-    return RemoteError(f"HTTP {resp.status} {reason}{hint}")
+    return RemoteError(f"HTTP {resp.status} {reason}{hint}", resp.status)
 
 
-def fetch_json(url: str, options: RemoteOptions, max_bytes: int = MAX_JSON_BYTES) -> object:
-    resp = _open(url, {"Accept": "application/json"}, options)
+def fetch_bytes(url: str, options: RemoteOptions, max_bytes: int, accept: str = "*/*") -> bytes:
+    """GET a small document. Raises RemoteError (with `status` for HTTP errors)."""
+    resp = _open(url, {"Accept": accept}, options)
     try:
         if resp.status != 200:
             raise _http_error(resp, options.token is not None)
@@ -223,6 +228,11 @@ def fetch_json(url: str, options: RemoteOptions, max_bytes: int = MAX_JSON_BYTES
         resp.close()
     if len(body) > max_bytes:
         raise RemoteError(f"response is larger than {max_bytes} bytes")
+    return body
+
+
+def fetch_json(url: str, options: RemoteOptions, max_bytes: int = MAX_JSON_BYTES) -> object:
+    body = fetch_bytes(url, options, max_bytes, "application/json")
     try:
         return json.loads(body)
     except (ValueError, RecursionError):
@@ -398,6 +408,7 @@ class HttpSource:
 class RemoteFile:
     display: str
     url: str
+    repo: "HfTarget | None" = None  # the Hugging Face repository, for hf:// targets
 
 
 def url_file(url: str) -> RemoteFile:
@@ -481,4 +492,6 @@ def hf_files(target: HfTarget, options: RemoteOptions) -> list[RemoteFile]:
         what = f"{pattern!r} is not in the repository"
     if not matched:
         raise RemoteError(what)
-    return [RemoteFile(target.display(n), hf_resolve_url(target, n, options)) for n in matched]
+    return [
+        RemoteFile(target.display(n), hf_resolve_url(target, n, options), target) for n in matched
+    ]

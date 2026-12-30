@@ -59,9 +59,19 @@ export interface CategoryCheck {
   passed: boolean;
 }
 
-/** One row per rule category in the catalog, plus any category only the report mentions. */
+/** Categories whose rules run only on request, so a report without findings says nothing. */
+const OPT_IN_CATEGORIES = new Set(["provenance"]);
+
+/**
+ * One row per rule category in the catalog, plus any category only the report mentions.
+ * An opt-in category (provenance needs `--online`) is listed only when the report has findings
+ * for it, because a pass would claim a check that may never have run.
+ */
 export function checksFor(findings: Finding[], rules: Rule[]): CategoryCheck[] {
-  const categories = [...new Set([...rules.map((r) => r.category), ...findings.map((f) => f.category)])];
+  const seen = new Set(findings.map((f) => f.category));
+  const categories = [...new Set([...rules.map((r) => r.category), ...seen])].filter(
+    (category) => !OPT_IN_CATEGORIES.has(category) || seen.has(category),
+  );
   return categories.map((category) => {
     const count = findings.filter((f) => f.category === category).length;
     return { category, count, passed: count === 0 };

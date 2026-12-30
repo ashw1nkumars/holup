@@ -69,6 +69,15 @@ describe("checksFor", () => {
     });
     expect(checks.find((c) => c.category === "structure")?.passed).toBe(true);
   });
+  it("shows provenance only when the report has provenance findings", () => {
+    const prov: Finding = { ...find("low"), rule_id: "HU113", category: "provenance" };
+    expect(checksFor([], catalog).some((c) => c.category === "provenance")).toBe(false);
+    const checks = checksFor([prov], catalog);
+    expect(checks.find((c) => c.category === "provenance")).toMatchObject({
+      count: 1,
+      passed: false,
+    });
+  });
 });
 
 describe("parseReport", () => {
