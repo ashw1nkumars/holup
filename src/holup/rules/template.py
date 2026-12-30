@@ -14,13 +14,13 @@ from jinja2.parser import Parser
 
 from holup.findings import Finding, Rule, Severity
 from holup.gguf import GGUFFile
+from holup.rules.taint import MARKER_RE, find_triggers, fold
 from holup.textutil import invisible_characters, printable
 
 CAT = "chat-template"
 TEMPLATE_KEY = "tokenizer.chat_template"
 MAX_TEMPLATE_BYTES = 512 * 1024
 LONG_LITERAL_CHARS = 300
-EMITTED_LITERAL_CHARS = 20
 LOOP_LIMIT = 100_000
 
 
@@ -104,7 +104,9 @@ TRIGGER = _r(
     "Branch on message content emits extra literal text",
     Severity.HIGH,
     "The template tests whether the user's text contains or equals a fixed string and, if so, "
-    "adds literal text of its own. That is the shape of a trigger-based prompt injection.",
+    "adds literal text of its own. That is the shape of a trigger-based prompt injection. The "
+    "text is followed through variables, namespace attributes, loops, macro arguments, filters "
+    "and string methods, so copying it into a variable first does not hide the test.",
 )
 INVISIBLE = _r(
     "HU112",
@@ -145,14 +147,8 @@ ALLOWED_METHODS = frozenset(
     | {"upper", "title", "capitalize", "replace", "find", "rfind", "index", "count", "isdigit"}
     | {"removeprefix", "removesuffix"}
 )
-CONTENT_NAMES = frozenset({"content", "text", "prompt", "query", "user_content", "user_message"})
-CONTENT_KEYS = frozenset({"content", "text"})
-TEST_METHODS = frozenset({"startswith", "endswith", "find", "rfind", "count", "index"})
 
 _URL_RE = re.compile(r"(?i)\b(?:https?|ftp|wss?)://[^\s'\"<>)\\]+")
-_MARKER_RE = re.compile(
-    r"<[|\uff5c][^>]{0,60}[|\uff5c]>|<[/!]?[A-Za-z_][^>\s]{0,40}>|\[/?[A-Z_]{2,20}\]"
-)
 
 
 class _GenerationExtension(Extension):
@@ -187,7 +183,7 @@ def extract_templates(gguf: GGUFFile) -> list[tuple[str, str, int]]:
 
 def visible_text(text: str) -> str:
     """Text without role and special-token markers, whitespace collapsed."""
-    return " ".join(_MARKER_RE.sub("", text).split())
+    return " ".join(MARKER_RE.sub("", text).split())
 
 
 def string_literals(source: str) -> list[str] | None:
@@ -204,72 +200,12 @@ def string_literals(source: str) -> list[str] | None:
             if isinstance(node, nodes.TemplateData):
                 found.append(node.data)
             else:
-                text = _fold(node)
+                text = fold(node)
                 if text is not None:
                     found.append(text)
         return found
     except Exception:  # noqa: BLE001 - any parser failure means "not analyzed"
         return None
-
-
-def _subtree(node: nodes.Node, kind: type | tuple[type, ...]) -> Iterator[nodes.Node]:
-    """Like find_all, but the node itself counts."""
-    if isinstance(node, kind):
-        yield node
-    yield from node.find_all(kind)
-
-
-def _fold(node: nodes.Node) -> str | None:
-    """Fold string constants joined with ~ or +. Anything else is unknown."""
-    if isinstance(node, nodes.Const):
-        return node.value if isinstance(node.value, str) else None
-    if isinstance(node, nodes.Concat):
-        parts = [_fold(n) for n in node.nodes]
-        return None if None in parts else "".join(parts)  # type: ignore[arg-type]
-    if isinstance(node, nodes.Add):
-        left, right = _fold(node.left), _fold(node.right)
-        return left + right if left is not None and right is not None else None
-    return None
-
-
-def _mentions_content(expr: nodes.Node) -> bool:
-    for sub in _subtree(expr, nodes.Node):
-        if isinstance(sub, nodes.Name) and sub.name in CONTENT_NAMES:
-            return True
-        if isinstance(sub, nodes.Getattr) and sub.attr in CONTENT_KEYS:
-            return True
-        if isinstance(sub, nodes.Getitem) and _fold(sub.arg) in CONTENT_KEYS:
-            return True
-    return False
-
-
-def _trigger_strings(test: nodes.Node) -> list[str]:
-    found: list[str] = []
-    for cmp in _subtree(test, nodes.Compare):
-        sides = [cmp.expr, *(op.expr for op in cmp.ops)]
-        if not any(_mentions_content(s) for s in sides):
-            continue
-        found += [s for s in (_fold(side) for side in sides) if s and len(s) >= 3]
-    for call in _subtree(test, nodes.Call):
-        func = call.node
-        if (
-            isinstance(func, nodes.Getattr)
-            and func.attr in TEST_METHODS
-            and _mentions_content(func.node)
-        ):
-            found += [s for s in (_fold(a) for a in call.args) if s and len(s) >= 3]
-    return found
-
-
-def _emitted_literals(body: list[nodes.Node]) -> str:
-    chunks: list[str] = []
-    for stmt in body:
-        for data in _subtree(stmt, nodes.TemplateData):
-            chunks.append(data.data)
-        for out in _subtree(stmt, nodes.Output):
-            chunks += [s for s in (_fold(n) for n in out.nodes) if s]
-    text = _MARKER_RE.sub("", " ".join(chunks))
-    return " ".join(text.split())
 
 
 def _range_bound(expr: nodes.Node) -> int | None:
@@ -321,7 +257,7 @@ def _walk(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
         elif node.attr in GADGET_ATTRS:
             yield GADGET.finding(f"attribute {node.attr!r} at {at(node)}", rule_key)
     for node in tree.find_all(nodes.Getitem):
-        name = _fold(node.arg)
+        name = fold(node.arg)
         if name is not None and name.startswith("__"):
             yield DUNDER.finding(f"item {printable(name)!r} at {at(node)}", rule_key)
     for node in tree.find_all(nodes.Name):
@@ -332,7 +268,7 @@ def _walk(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
     for node in tree.find_all(nodes.Filter):
         if node.name != "attr":
             continue
-        name = _fold(node.args[0]) if node.args else None
+        name = fold(node.args[0]) if node.args else None
         shown = printable(name) if name is not None else "a computed name"
         yield ATTR_FILTER.finding(f"attr filter with {shown!r} at {at(node)}", rule_key)
         if name is not None and name.startswith("__"):
@@ -378,24 +314,20 @@ def _literals(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
                 seen_urls.add(url)
                 yield URL.finding(f"{printable(url, 60)} at line {node.lineno}", rule_key)
         if isinstance(node, nodes.TemplateData):
-            visible = " ".join(_MARKER_RE.sub("", text).split())
+            visible = " ".join(MARKER_RE.sub("", text).split())
             if len(visible) > LONG_LITERAL_CHARS:
                 msg = f"{len(visible)} characters at line {node.lineno}: {printable(visible, 50)!r}"
                 yield LONG_LITERAL.finding(msg, rule_key)
 
 
 def _triggers(rule_key: str, tree: nodes.Template) -> Iterator[Finding]:
-    for node in tree.find_all(nodes.If):
-        strings = _trigger_strings(node.test)
-        if not strings:
-            continue
-        emitted = _emitted_literals(node.body)
-        if len(emitted) >= EMITTED_LITERAL_CHARS:
-            msg = (
-                f"if on {printable(strings[0], 30)!r} at line {node.lineno} emits "
-                f"{printable(emitted, 50)!r}"
-            )
-            yield TRIGGER.finding(msg, rule_key)
+    for hit in find_triggers(tree):
+        how = f" (content reached the test through {hit.via})" if hit.via else ""
+        msg = (
+            f"if on {printable(hit.string, 30)!r}{how} at line {hit.lineno} emits "
+            f"{printable(hit.emitted, 50)!r}"
+        )
+        yield TRIGGER.finding(msg, rule_key)
 
 
 def _invisible(rule_key: str, source: str) -> Iterator[Finding]:

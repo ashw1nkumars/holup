@@ -228,7 +228,7 @@ A URL inside a prompt template can steer a model that browses or follows links, 
 
 Severity: high. Category: chat-template.
 
-The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection.
+The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection. The text is followed through variables, namespace attributes, loops, macro arguments, filters and string methods, so copying it into a variable first does not hide the test.
 
 ## HU112: Invisible or bidirectional control characters
 
