@@ -47,6 +47,7 @@ holup inspect model.gguf                      # header, metadata summary, tensor
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup provenance model.gguf --diff            # compare the chat template with the upstream model's
 holup diff a.gguf b.gguf                    # what changed between two files
+holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
@@ -150,6 +151,45 @@ holup diff a.gguf b.gguf --ignore-quantization --format json
   a file that is not GGUF). `--format json` prints the same sections as a document with `a`, `b`
   and `ignore_quantization`; lists are capped at 200 entries with a `*_count` next to them.
   Network flags are those of remote scanning.
+
+### Local model stores
+
+Models you already pulled sit in a store, and Ollama keeps its GGUFs as extension-less blobs
+that a directory scan never finds. Store targets work wherever holup takes targets, and reports
+name models the way the store does.
+
+```
+holup scan ollama://                          # every Ollama model
+holup scan ollama://llama3.2:1b               # one tag (ollama://llama3.2 takes every tag)
+holup scan ollama://hf.co/ORG/REPO:Q4_K_M     # a model pulled from Hugging Face
+holup scan lmstudio://PUBLISHER/REPO          # or lmstudio:// for all
+holup scan hf-cache://ORG/REPO                # or hf-cache:// for all
+holup scan llamacpp://                        # llama.cpp's download cache
+holup scan --stores                           # all four; --ollama --lmstudio --hf-cache --llamacpp
+holup stores [--format json]                  # roots, model and file counts, size; scans nothing
+holup scan models/ --by-magic                 # also take files without .gguf that start with GGUF
+```
+
+- Roots: `$OLLAMA_MODELS` or `~/.ollama/models`; `~/.lmstudio/models` and the legacy
+  `~/.cache/lm-studio/models`; `$HF_HUB_CACHE`, `$HF_HOME/hub` or `~/.cache/huggingface/hub`;
+  `$LLAMA_CACHE` or `~/Library/Caches/llama.cpp` (macOS) or `~/.cache/llama.cpp`. A store that is
+  not there is a note on stderr. A name that matches nothing exits `2`, like a missing path.
+- Names: `ollama://llama3.2:1b` (the default registry and `library/` are left out),
+  `lmstudio://PUBLISHER/REPO/file.gguf`, `hf-cache://ORG/REPO@abc1234/file.gguf` (the first seven
+  characters of the snapshot commit; with several snapshots a note says which one `refs/main`
+  points to) and `llamacpp://file.gguf`. They are used in text, JSON and SARIF.
+- Ollama packages carry more than the GGUF. Every GGUF layer is scanned (`#projector` and
+  `#adapter` are added to the name), and the text layers are checked: `HU501` (high) invisible
+  characters in the template, system prompt or messages, `HU502` (medium) a URL in the system
+  prompt or template, `HU503` (info) the package sets a system prompt, which is shown escaped,
+  and `HU504` (high) a layer whose content does not match its digest. Text layers are always
+  verified. GGUF blobs are verified only with `--verify-blobs`, which hashes them in full and
+  prints progress to stderr in text mode.
+- Manifests are untrusted. A manifest over 1 MiB, malformed JSON, a digest that is not
+  `sha256:` and 64 lowercase hex digits, or a blob or manifest that resolves outside the store
+  is refused for that model with exit `2`; the rest of the store is still scanned. The same
+  goes for a Hugging Face cache link that leaves its repository folder. Nothing in a store is
+  written.
 
 ### Ignore file
 

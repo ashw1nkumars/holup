@@ -14,6 +14,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Local model stores. `ollama://`, `lmstudio://`, `hf-cache://` and `llamacpp://` targets (and
+  `scan --ollama --lmstudio --hf-cache --llamacpp --stores`) scan the models Ollama, LM Studio,
+  the Hugging Face cache and llama.cpp hold, named the way the store names them. `holup stores`
+  lists the stores without scanning, and `--by-magic` takes files without the `.gguf` extension.
+  Ollama packages get rules `HU501` to `HU504` for their template, system prompt and messages
+  layers, and `--verify-blobs` checks GGUF blobs against their digests.
 - Consistency rules `HU301` to `HU306` (block indices, embedding width, vocabulary rows, head
   counts, implausible numbers) and tokenizer rules `HU401` to `HU405` (special-token ids, stop
   tokens that are plain words, hidden characters and duplicates in special tokens, role markers
