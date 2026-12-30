@@ -9,11 +9,14 @@ holup scan models/ --fail-on high             # exit 1 only for high or critical
 holup inspect model.gguf                      # header, metadata summary, tensor types, findings
 holup template model.gguf --show              # chat templates and their findings, text escaped
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
-holup provenance model.gguf --diff            # compare the chat template with the upstream model's
+holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
+holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
+holup baseline create . --output holup-baseline.json   # then \`scan --baseline\` fails only on new findings
 holup policy init --output holup.toml         # write a starter policy; \`holup policy check\` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup rules                                   # the rule catalog; \`holup rules HU111\` explains one`;
@@ -29,7 +32,8 @@ const ACTION = `- uses: ashw1nkumars/holup@v0.2.0
     paths: models
     fail-on: medium
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
-    policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present`;
+    policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present
+    baseline: holup-baseline.json   # optional, fail only on findings not in the baseline`;
 
 const blocks = [
   { id: "cli", title: "Command line", note: "Exit code 0 is clean, 1 is findings at or above --fail-on, 2 is a usage or I/O error.", code: CLI },

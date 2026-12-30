@@ -35,3 +35,28 @@ def test_samples_cover_the_verdicts() -> None:
     assert worst["clean"] == []
     assert "high" in worst["injected"] and "critical" in worst["gadget"]
     assert worst["malformed"] and worst["overlap"]
+
+
+def _readme_block(readme: str, heading: str, lang: str = "") -> str:
+    import re
+
+    match = re.search(rf"{re.escape(heading)}\n\n```{lang}\n(.*?)```", readme, re.S)
+    assert match, heading
+    return match.group(1).rstrip("\n")
+
+
+def _site_const(tsx: str, name: str) -> str:
+    import re
+
+    match = re.search(rf"const {name} = `(.*?)`;", tsx, re.S)
+    assert match, name
+    return match.group(1).replace("\\`", "`").replace("\\${", "${").replace("\\\\", "\\")
+
+
+def test_site_usage_matches_the_readme() -> None:
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    tsx = (ROOT / "site" / "src" / "components" / "Usage.tsx").read_text(encoding="utf-8")
+    cli = _site_const(tsx, "CLI").removeprefix("${INSTALL}\n\n")
+    assert cli == _readme_block(readme, "## Use"), "sync site/src/components/Usage.tsx with README"
+    assert _site_const(tsx, "PRE_COMMIT") == _readme_block(readme, "### pre-commit", "yaml")
+    assert _site_const(tsx, "ACTION") == _readme_block(readme, "### GitHub Actions", "yaml")
