@@ -7,7 +7,7 @@ import pytest
 from gguf_writer import build
 from holup import stores
 from holup.cli import EXIT_FINDINGS, EXIT_OK, EXIT_USAGE, main
-from store_fixtures import MEDIA, OllamaStore, hf_repo, model_bytes, sha
+from store_fixtures import MEDIA, OllamaStore, hf_repo, llamacpp_legacy, model_bytes, sha
 
 LLAMA = model_bytes("llama")
 
@@ -367,8 +367,61 @@ def test_hf_cache_symlink_escaping_the_repo_is_refused(home, monkeypatch, tmp_pa
     outside.write_bytes(LLAMA)
     (base / "snapshots" / ("a" * 40) / "evil.gguf").symlink_to(outside)
     code, out, err = run(capsys, "scan", "hf-cache://org/repo", "--format", "json")
-    assert code == EXIT_USAGE and "leads outside the repository folder" in err
+    assert code == EXIT_USAGE and "leads outside the Hugging Face cache" in err
     assert paths(out) == ["hf-cache://org/repo@aaaaaaa/ok.gguf"]
+
+
+def test_hf_cache_shared_blob_chain_inside_the_root_is_scanned(home, monkeypatch, capsys) -> None:
+    cache = home / "hub"
+    monkeypatch.setenv("HF_HUB_CACHE", str(cache))
+    hf_repo(cache, "org", "repo", "a" * 40, {"m.gguf": LLAMA})
+    code, out, _ = run(capsys, "scan", "hf-cache://", "--format", "json")
+    assert code == EXIT_OK and paths(out) == ["hf-cache://org/repo@aaaaaaa/m.gguf"]
+
+
+def test_hf_cache_chain_that_leaves_the_root_is_refused(
+    home, monkeypatch, tmp_path, capsys
+) -> None:
+    cache = home / "hub"
+    monkeypatch.setenv("HF_HUB_CACHE", str(cache))
+    base = hf_repo(cache, "org", "repo", "a" * 40, {"ok.gguf": model_bytes("ok")})
+    outside = tmp_path / "elsewhere" / "blob"
+    outside.parent.mkdir()
+    outside.write_bytes(LLAMA)
+    (base / "blobs" / ("f" * 64)).symlink_to(outside)  # the second hop escapes
+    (base / "snapshots" / ("a" * 40) / "evil.gguf").symlink_to(base / "blobs" / ("f" * 64))
+    code, out, err = run(capsys, "scan", "hf-cache://org/repo", "--format", "json")
+    assert code == EXIT_USAGE and "evil.gguf" in err and "outside the Hugging Face cache" in err
+    assert paths(out) == ["hf-cache://org/repo@aaaaaaa/ok.gguf"]
+
+
+@pytest.mark.parametrize("layout", ["shared", "direct", "copy"])
+def test_hf_cache_layouts_scan_and_verify_by_blob_name(home, monkeypatch, capsys, layout) -> None:
+    cache = home / "hub"
+    monkeypatch.setenv("HF_HUB_CACHE", str(cache))
+    hf_repo(cache, "org", "repo", "a" * 40, {"m.gguf": LLAMA}, layout=layout)
+    code, out, _ = run(capsys, "scan", "hf-cache://", "--format", "json")
+    assert code == EXIT_OK and paths(out) == ["hf-cache://org/repo@aaaaaaa/m.gguf"]
+    code, out, _ = run(capsys, "verify", "hf-cache://org/repo", "--sha256", sha(LLAMA))
+    assert code == EXIT_OK and "match" in out
+    if layout == "copy":
+        return  # no link, so no blob name to check against
+    code, out, _ = run(capsys, "verify", "hf-cache://org/repo")
+    assert code == EXIT_OK and "the blob name in the cache" in out and sha(LLAMA) in out
+
+
+def test_hf_cache_verify_uses_the_first_hop_name_not_the_shared_blob(
+    home, monkeypatch, capsys
+) -> None:
+    cache = home / "hub"
+    monkeypatch.setenv("HF_HUB_CACHE", str(cache))
+    base = hf_repo(cache, "org", "repo", "a" * 40, {"m.gguf": LLAMA})
+    shared = (base / "blobs" / sha(LLAMA)).resolve()
+    assert shared.name != sha(LLAMA)
+    shared.chmod(0o644)
+    shared.write_bytes(LLAMA + b"x")  # tampered content
+    code, out, _ = run(capsys, "verify", "hf-cache://org/repo")
+    assert code == 1 and "MISMATCH" in out and f"expected {sha(LLAMA)}" in out
 
 
 def test_hf_cache_broken_link_is_a_note(home, monkeypatch, capsys) -> None:
@@ -383,17 +436,56 @@ def test_hf_cache_broken_link_is_a_note(home, monkeypatch, capsys) -> None:
 # llama.cpp
 
 
-def test_llamacpp_cache(home, monkeypatch, tmp_path, capsys) -> None:
+def test_llamacpp_legacy_flat_cache(home, monkeypatch, tmp_path, capsys) -> None:
     cache = tmp_path / "llama-cache"
-    cache.mkdir()
     monkeypatch.setenv("LLAMA_CACHE", str(cache))
-    (cache / "org_repo_model-q4.gguf").write_bytes(model_bytes("l"))
-    (cache / "org_repo_model-q4.gguf.json").write_text("{}")
-    (cache / "other.gguf").write_bytes(model_bytes("o"))
+    llamacpp_legacy(cache, {"org_repo_model-q4.gguf": model_bytes("l"), "other.gguf": LLAMA})
     _, out, _ = run(capsys, "scan", "llamacpp://", "--format", "json")
     assert paths(out) == ["llamacpp://org_repo_model-q4.gguf", "llamacpp://other.gguf"]
     _, out, _ = run(capsys, "scan", "llamacpp://org_*", "--format", "json")
     assert paths(out) == ["llamacpp://org_repo_model-q4.gguf"]
+
+
+def test_llamacpp_hub_layout_in_llama_cache(home, monkeypatch, tmp_path, capsys) -> None:
+    cache = tmp_path / "llama-cache"
+    monkeypatch.setenv("LLAMA_CACHE", str(cache))
+    hf_repo(cache, "org", "repo", "c" * 40, {"m-Q4.gguf": LLAMA}, layout="direct")
+    hf_repo(cache, "other", "thing", "d" * 40, {"x.gguf": model_bytes("x")}, layout="direct")
+    llamacpp_legacy(cache, {"old.gguf": model_bytes("old")})
+    _, out, _ = run(capsys, "scan", "llamacpp://", "--format", "json")
+    assert paths(out) == [
+        "llamacpp://old.gguf",
+        "llamacpp://org/repo@ccccccc/m-Q4.gguf",
+        "llamacpp://other/thing@ddddddd/x.gguf",
+    ]
+    _, out, _ = run(capsys, "scan", "llamacpp://org/repo", "--format", "json")
+    assert paths(out) == ["llamacpp://org/repo@ccccccc/m-Q4.gguf"]
+    code, out, _ = run(capsys, "verify", "llamacpp://org/repo")
+    assert code == EXIT_OK and sha(LLAMA) in out
+
+
+def test_llamacpp_hub_link_leaving_llama_cache_is_refused(
+    home, monkeypatch, tmp_path, capsys
+) -> None:
+    cache = tmp_path / "llama-cache"
+    monkeypatch.setenv("LLAMA_CACHE", str(cache))
+    base = hf_repo(cache, "org", "repo", "c" * 40, {"ok.gguf": LLAMA}, layout="direct")
+    outside = tmp_path / "outside.gguf"
+    outside.write_bytes(LLAMA)
+    (base / "snapshots" / ("c" * 40) / "evil.gguf").symlink_to(outside)
+    code, out, err = run(capsys, "scan", "llamacpp://", "--format", "json")
+    assert code == EXIT_USAGE and "outside the llama.cpp cache" in err
+    assert paths(out) == ["llamacpp://org/repo@ccccccc/ok.gguf"]
+
+
+def test_stores_says_llamacpp_uses_the_hf_cache_unless_llama_cache_is_set(
+    home, monkeypatch, tmp_path, capsys
+) -> None:
+    _, out, _ = run(capsys, "stores")
+    assert "download into the Hugging Face cache" in out and "hf-cache://" in out
+    monkeypatch.setenv("LLAMA_CACHE", str(tmp_path / "lc"))
+    _, out, _ = run(capsys, "stores")
+    assert "download into the Hugging Face cache" not in out
 
 
 @pytest.mark.parametrize(
@@ -463,7 +555,7 @@ def test_stores_command_text_and_json(home, capsys) -> None:
     assert mine["exists"] and mine["models"] == 3 and mine["files"] == 2
     assert mine["bytes"] == len(LLAMA) + len(model_bytes("b"))
     assert not rows[("hf-cache", str(home / ".cache" / "huggingface" / "hub"))]["exists"]
-    assert len(rows) == 5  # two LM Studio roots
+    assert len(rows) == 6  # three LM Studio roots
     code, out, _ = run(capsys, "stores")
     assert code == EXIT_OK and "3 models, 2 files" in out and "not found" in out
 
@@ -529,3 +621,44 @@ def test_missing_model_blob_keeps_text_layer_findings(ollama, capsys) -> None:
 def test_missing_lmstudio_store_note_names_both_roots(home, capsys) -> None:
     _, _, err = run(capsys, "scan", "lmstudio://")
     assert ".lmstudio" in err and "lm-studio" in err
+
+
+# LM Studio roots
+
+
+def test_lmstudio_downloads_folder_from_settings(home, tmp_path, capsys) -> None:
+    moved = tmp_path / "big-disk" / "models"
+    (moved / "pub" / "repo").mkdir(parents=True)
+    (moved / "pub" / "repo" / "m.gguf").write_bytes(LLAMA)
+    (home / ".lmstudio").mkdir()
+    (home / ".lmstudio" / "settings.json").write_text(json.dumps({"downloadsFolder": str(moved)}))
+    assert stores.store_roots("lmstudio")[0] == moved
+    _, out, _ = run(capsys, "scan", "lmstudio://", "--format", "json")
+    assert paths(out) == ["lmstudio://pub/repo/m.gguf"]
+
+
+@pytest.mark.parametrize(
+    "content", ["not json", "[]", '{"downloadsFolder": 5}', '{"downloadsFolder": "relative/dir"}']
+)
+def test_lmstudio_bad_settings_are_ignored(home, content) -> None:
+    (home / ".lmstudio").mkdir()
+    (home / ".lmstudio" / "settings.json").write_text(content)
+    roots = stores.store_roots("lmstudio")
+    assert roots[0] == home / ".lmstudio" / "models" and len(roots) == 3
+
+
+def test_lmstudio_default_downloads_folder_is_not_listed_twice(home) -> None:
+    (home / ".lmstudio").mkdir()
+    default = home / ".lmstudio" / "models"
+    (home / ".lmstudio" / "settings.json").write_text(json.dumps({"downloadsFolder": str(default)}))
+    assert stores.store_roots("lmstudio").count(default) == 1
+
+
+def test_lmstudio_bundled_models_are_named_bundled(home, capsys) -> None:
+    folder = home / ".lmstudio" / ".internal" / "bundled-models" / "nomic-ai" / "embed-GGUF"
+    folder.mkdir(parents=True)
+    (folder / "embed.Q4_K_M.gguf").write_bytes(model_bytes("e"))
+    _, out, _ = run(capsys, "scan", "lmstudio://", "--format", "json")
+    assert paths(out) == ["lmstudio://bundled/nomic-ai/embed-GGUF/embed.Q4_K_M.gguf"]
+    _, out, _ = run(capsys, "scan", "lmstudio://bundled", "--format", "json")
+    assert len(paths(out)) == 1

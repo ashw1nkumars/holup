@@ -935,6 +935,10 @@ def _expectation(item, display, args, options, listings, verify, hub_stores):
         return verify.Expectation("the digest in the Ollama blob name", item.digest)
     if isinstance(item, StoreItem) and item.hub is not None:
         hub = item.hub
+        if hub.sha256 is not None:
+            return verify.Expectation(
+                "the blob name in the cache (the Hub's LFS SHA-256)", hub.sha256
+            )
         target = HfTarget(hub.org, hub.repo, hub.commit, True)
         listing = _hub_listing(target, options, listings, display)
         return _hub_pick(listing, target, hub.path, base, verify)
@@ -963,6 +967,7 @@ def _cmd_stores(args: argparse.Namespace) -> int:
                     "models": r.models,
                     "files": r.files,
                     "bytes": r.size,
+                    "note": r.note,
                 }
                 for r in rows
             ],
@@ -973,10 +978,14 @@ def _cmd_stores(args: argparse.Namespace) -> int:
         root = printable(str(r.root), 200)
         if not r.exists:
             print(f"{r.store:<9} {root}  not found")
-            continue
-        noun = "model" if r.models == 1 else "models"
-        files = "file" if r.files == 1 else "files"
-        print(f"{r.store:<9} {root}  {r.models} {noun}, {r.files} {files}, {human_size(r.size)}")
+        else:
+            noun = "model" if r.models == 1 else "models"
+            files = "file" if r.files == 1 else "files"
+            print(
+                f"{r.store:<9} {root}  {r.models} {noun}, {r.files} {files}, {human_size(r.size)}"
+            )
+        if r.note:
+            print(f"          {r.note}")
     return EXIT_OK
 
 

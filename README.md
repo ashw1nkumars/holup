@@ -123,8 +123,14 @@ and an error for that target. It is never reported as a finding.
 
 - Plain `http://` is refused except for localhost. Redirects (Hugging Face sends files to a CDN)
   are followed up to five times, and `--timeout` sets the per-request timeout (default 30 s).
-- `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent as a bearer token only to the Hugging Face
-  host, `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
+- The Hugging Face token is found the way `huggingface_hub` finds it: `HF_TOKEN`, then
+  `HUGGING_FACE_HUB_TOKEN`, then the file at `HF_TOKEN_PATH`, which defaults to `$HF_HOME/token`
+  (`~/.cache/huggingface/token`, where `hf auth login` writes it). `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`
+  turns all of that off. The token is sent as a bearer token only to the Hugging Face host,
+  `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
+- On a 401 or 403 holup shows the reason the Hub gives (`X-Error-Code` and `X-Error-Message`), says
+  whether a token was sent and where it looks for one, and reminds you that a fine-grained token
+  needs read access to gated repos.
 - Reports name the target without its query string, so signed links are not printed.
 - It still reads no tensor data. A clean remote scan says nothing about the weights, and the
   bytes you scanned are not pinned: download the file later and it could differ, so scan what you
@@ -217,14 +223,18 @@ holup stores [--format json]                  # roots, model and file counts, si
 holup scan models/ --by-magic                 # also take files without .gguf that start with GGUF
 ```
 
-- Roots: `$OLLAMA_MODELS` or `~/.ollama/models`; `~/.lmstudio/models` and the legacy
+- Roots: `$OLLAMA_MODELS` or `~/.ollama/models`; `~/.lmstudio/models` (or the `downloadsFolder` in `~/.lmstudio/settings.json`, tried first), the legacy
   `~/.cache/lm-studio/models`; `$HF_HUB_CACHE`, `$HF_HOME/hub` or `~/.cache/huggingface/hub`;
-  `$LLAMA_CACHE` or `~/Library/Caches/llama.cpp` (macOS) or `~/.cache/llama.cpp`. A store that is
-  not there is a note on stderr. A name that matches nothing exits `2`, like a missing path.
+  `$LLAMA_CACHE` or `~/Library/Caches/llama.cpp` (macOS) or `~/.cache/llama.cpp`. llama.cpp b8498
+  and later downloads (`-hf`) into the Hugging Face cache unless `LLAMA_CACHE` is set, so
+  `hf-cache://` covers them; `llamacpp://` then only finds older builds' flat files. With
+  `LLAMA_CACHE` set, recent builds write the Hugging Face layout there and `llamacpp://` names
+  those files like `hf-cache://` does. A store that is not there is a note on stderr. A name that matches nothing exits `2`, like a missing path.
 - Names: `ollama://llama3.2:1b` (the default registry and `library/` are left out),
-  `lmstudio://PUBLISHER/REPO/file.gguf`, `hf-cache://ORG/REPO@abc1234/file.gguf` (the first seven
+  `lmstudio://PUBLISHER/REPO/file.gguf` (the embedding model LM Studio bundles under
+  `~/.lmstudio/.internal/bundled-models` is `lmstudio://bundled/PUBLISHER/REPO/file.gguf`), `hf-cache://ORG/REPO@abc1234/file.gguf` (the first seven
   characters of the snapshot commit; with several snapshots a note says which one `refs/main`
-  points to) and `llamacpp://file.gguf`. They are used in text, JSON and SARIF.
+  points to) and `llamacpp://file.gguf` (or `llamacpp://ORG/REPO@abc1234/file.gguf` for the hub layout). They are used in text, JSON and SARIF.
 - Ollama packages carry more than the GGUF. Every GGUF layer is scanned (`#projector` and
   `#adapter` are added to the name), and the text layers are checked: `HU501` (high) invisible
   characters in the template, system prompt or messages, `HU502` (medium) a URL in the system
@@ -237,7 +247,8 @@ holup scan models/ --by-magic                 # also take files without .gguf th
 - Manifests are untrusted. A manifest over 1 MiB, malformed JSON, a digest that is not
   `sha256:` and 64 lowercase hex digits, or a blob or manifest that resolves outside the store
   is refused for that model with exit `2`; the rest of the store is still scanned. The same
-  goes for a Hugging Face cache link that leaves its repository folder. Nothing in a store is
+  goes for a Hugging Face cache link chain that leaves the cache root (links through the
+  cache-wide shared blob folder of huggingface_hub 2.x are fine). Nothing in a store is
   written.
 
 ### AI-BOM
@@ -296,7 +307,9 @@ holup verify ollama://llama3.2:1b                             # against the blob
   file; several matches are an error that lists them. A size that differs from the Hub's is
   reported as a mismatch before any hashing. Files the Hub stores without LFS publish no SHA-256
   and are reported as not verifiable.
-- `hf-cache://` checks each snapshot file at that snapshot's commit. `ollama://` checks each
+- `hf-cache://` checks each snapshot file against the name of its repository blob, which is the
+  Hub's LFS SHA-256 (no network needed). Files copied without links have no blob name and are
+  checked against the Hub listing at that snapshot's commit. `ollama://` checks each
   GGUF blob against the digest in its name, the same check as `HU504` with `--verify-blobs`.
   Other stores need `--against` or `--sha256`.
 - Each file is `match`, `mismatch` (with both hashes) or `not verifiable`, followed by a summary.
