@@ -504,3 +504,28 @@ def test_garbage_gguf_with_store_target_still_reports(ollama, capsys) -> None:
     code, out, _ = run(capsys, "scan", "ollama://junk:1b", "--format", "json")
     assert code == EXIT_FINDINGS and finding_ids(out)
     assert os.path.exists(ollama.root)
+
+
+def test_package_with_only_a_system_layer_still_reports(ollama, capsys) -> None:
+    ollama.add_model("sys", "1b", [("system", "be\u200bnice".encode())])
+    code, out, err = run(capsys, "scan", "ollama://sys:1b", "--format", "json")
+    assert code == EXIT_FINDINGS
+    assert paths(out) == ["ollama://sys:1b"]
+    assert {"HU501", "HU503"} <= set(finding_ids(out))
+    assert "no usable model layer" in err
+    assert json.loads(out)["summary"]["files"] == 1
+
+
+def test_missing_model_blob_keeps_text_layer_findings(ollama, capsys) -> None:
+    ollama.add_model("gone", "1b", [("model", LLAMA), ("template", "a\u200bb".encode())])
+    ollama.blob_path(LLAMA).unlink()
+    code, out, err = run(capsys, "scan", "ollama://gone:1b", "--format", "json")
+    assert code == EXIT_FINDINGS and finding_ids(out) == ["HU501"]
+    assert "model blob is not in the store" in err and "no usable model layer" in err
+    code, out, _ = run(capsys, "scan", "ollama://gone:1b", "--fail-on", "critical")
+    assert code == EXIT_OK and "HU501" in out
+
+
+def test_missing_lmstudio_store_note_names_both_roots(home, capsys) -> None:
+    _, _, err = run(capsys, "scan", "lmstudio://")
+    assert ".lmstudio" in err and "lm-studio" in err

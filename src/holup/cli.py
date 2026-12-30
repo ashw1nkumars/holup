@@ -10,7 +10,7 @@ from holup.docs import rules_markdown
 from holup.engine import ScanResult, scan_path, scan_remote
 from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
-from holup.gguf import ByteCapReached, Limits
+from holup.gguf import ByteCapReached, GGUFFile, Limits
 from holup.ignore import IgnoreRules, load_ignore
 from holup.remote import (
     HfTarget,
@@ -301,7 +301,10 @@ def _scan_item(
     if isinstance(item, RemoteFile):
         return scan_remote(item, options, limits, ignore)
     if isinstance(item, StoreItem):
-        result = scan_path(item.path, limits)
+        if item.path is None:
+            result = ScanResult(item.display, GGUFFile(size=0, path=item.display))
+        else:
+            result = scan_path(item.path, limits)
         result.path = item.display
         result.findings.extend(store_findings(item, verify, on_hash))
         if ignore is not None:

@@ -41,7 +41,7 @@ def is_store(target: str) -> bool:
 
 @dataclass(frozen=True)
 class StoreItem:
-    path: Path  # the real file, symlinks resolved
+    path: Path | None  # the real file, symlinks resolved; None for a package with no GGUF
     display: str
     store: str
     model: str  # what `holup stores` counts as one model
@@ -199,9 +199,11 @@ def _collect_ollama(root: Path, selector: str, fail: Report, note: Report) -> li
                     layer.path, display, OLLAMA, package.display, size, layer.role, layer.digest
                 )
             )
+        if not any(b.role == "model" for b in built):
+            note(f"ollama://{package.display}: the package has no usable model layer")
         if not built:
-            note(f"ollama://{package.display}: no GGUF layer in the package")
-            continue
+            # Keep the package as a target so its text-layer findings are still reported.
+            built.append(StoreItem(None, f"ollama://{package.display}", OLLAMA, package.display, 0))
         first = next((i for i, b in enumerate(built) if b.role == "model"), 0)
         built[first] = replace(built[first], package=package)
         items.extend(built)
@@ -313,7 +315,8 @@ def expand_store(target: str, by_magic: bool, fail: Report, note: Report) -> lis
     roots = store_roots(store)
     present = [(i, r) for i, r in enumerate(roots) if r.is_dir()]
     if not present:
-        note(f"{store}: no store found at {printable(str(roots[0]), 200)}")
+        where = ", ".join(printable(str(r), 200) for r in roots)
+        note(f"{store}: no store found at {where}")
     items: list[StoreItem] = []
     seen: set[str] = set()
     for index, root in present:
@@ -348,7 +351,7 @@ def store_rows(by_magic: bool, note: Report) -> list[StoreRow]:
                 rows.append(StoreRow(store, root, False, 0, 0, 0))
                 continue
             items = collect_root(store, root, "", by_magic, note, note)
-            unique = {i.path: i.size for i in items}
+            unique = {i.path: i.size for i in items if i.path is not None}
             models = len({i.model for i in items})
             rows.append(StoreRow(store, root, True, models, len(unique), sum(unique.values())))
     return rows
@@ -361,7 +364,7 @@ def store_findings(
     findings: list[Finding] = []
     if item.package is not None:
         findings += package_findings(item.package)
-    if verify and item.digest is not None:
+    if verify and item.digest is not None and item.path is not None:
         if on_hash is not None:
             on_hash(item)
         try:

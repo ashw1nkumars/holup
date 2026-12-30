@@ -185,6 +185,8 @@ holup scan models/ --by-magic                 # also take files without .gguf th
   and `HU504` (high) a layer whose content does not match its digest. Text layers are always
   verified. GGUF blobs are verified only with `--verify-blobs`, which hashes them in full and
   prints progress to stderr in text mode.
+  A package with no usable model layer is still reported under its name, with the findings of
+  its text layers, and a note says the model is missing.
 - Manifests are untrusted. A manifest over 1 MiB, malformed JSON, a digest that is not
   `sha256:` and 64 lowercase hex digits, or a blob or manifest that resolves outside the store
   is refused for that model with exit `2`; the rest of the store is still scanned. The same
