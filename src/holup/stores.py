@@ -5,6 +5,7 @@ names, each with a display name in the store's own form. Nothing here writes to 
 """
 
 import fnmatch
+import json
 import os
 import re
 import sys
@@ -29,6 +30,8 @@ OLLAMA, LMSTUDIO, HF_CACHE, LLAMACPP = "ollama", "lmstudio", "hf-cache", "llamac
 STORES = (OLLAMA, LMSTUDIO, HF_CACHE, LLAMACPP)
 _PREFIXES = tuple(f"{name}://" for name in STORES)
 _HEX_REVISION = re.compile(r"[0-9a-fA-F]{7,64}")
+_SHA256_NAME = re.compile(r"[0-9a-f]{64}")
+_HOPS = 8
 _SEGMENT = re.compile(r"[A-Za-z0-9._:@+-]+")
 MAGIC = b"GGUF"
 
@@ -47,6 +50,7 @@ class HubRef:
     repo: str
     commit: str
     path: str
+    sha256: str | None = None  # the repo-level blob name when it is an LFS SHA-256
 
 
 @dataclass(frozen=True)
@@ -84,13 +88,41 @@ def _llamacpp_default(home: Path) -> Path:
     return (_env("XDG_CACHE_HOME") or home / ".cache") / "llama.cpp"
 
 
+def _lmstudio_downloads(home: Path) -> Path | None:
+    """The models folder from LM Studio's settings.json, if it names one."""
+    try:
+        with open(home / ".lmstudio" / "settings.json", "rb") as handle:
+            raw = handle.read((1 << 20) + 1)
+        value = json.loads(raw).get("downloadsFolder")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return None
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else None
+
+
+def _is_bundled(root: Path) -> bool:
+    return root.name == "bundled-models" and root.parent.name == ".internal"
+
+
 def store_roots(store: str) -> list[Path]:
     """Where a store lives on this machine, most current first."""
     home = Path.home()
     if store == OLLAMA:
         return [_env("OLLAMA_MODELS") or home / ".ollama" / "models"]
     if store == LMSTUDIO:
-        return [home / ".lmstudio" / "models", home / ".cache" / "lm-studio" / "models"]
+        roots = [
+            _lmstudio_downloads(home),
+            home / ".lmstudio" / "models",
+            home / ".cache" / "lm-studio" / "models",
+            home / ".lmstudio" / ".internal" / "bundled-models",
+        ]
+        unique: list[Path] = []
+        for root in roots:
+            if root is not None and root not in unique:
+                unique.append(root)
+        return unique
     if store == HF_CACHE:
         hub, hf_home = _env("HF_HUB_CACHE"), _env("HF_HOME")
         return [hub or (hf_home / "hub" if hf_home else home / ".cache" / "huggingface" / "hub")]
@@ -139,16 +171,22 @@ def _collect_flat(
 ) -> list[StoreItem]:
     """LM Studio (publisher/repo/file.gguf) and llama.cpp (files in one folder)."""
     wanted = [s.casefold() for s in _segments(selector)]
+    bundled = store == LMSTUDIO and _is_bundled(root)
     items: list[StoreItem] = []
     for real, rel in _walk_ggufs(root, by_magic, note):
+        if bundled:
+            rel = Path("bundled") / rel
         parts = rel.parts
         if store == LMSTUDIO:
             if [p.casefold() for p in parts[: len(wanted)]] != wanted:
                 continue
-            model = "/".join(parts[:2]) if len(parts) > 2 else rel.as_posix()
+            width = 3 if bundled else 2
+            model = "/".join(parts[:width]) if len(parts) > width else rel.as_posix()
         else:
             if selector and not fnmatch.fnmatchcase(rel.as_posix(), selector):
                 continue
+            if rel.parts[0].startswith("models--"):
+                continue  # hub layout, read by _collect_hub
             model = rel.as_posix()
         display = f"{store}://{rel.as_posix()}"
         items.append(StoreItem(real, display, store, model, _size(real)))
@@ -234,18 +272,46 @@ def _main_revision(repo_dir: Path) -> str | None:
     return text if _HEX_REVISION.fullmatch(text) else None
 
 
-def _collect_hf(
-    root: Path, selector: str, by_magic: bool, fail: Report, note: Report
+def _follow(path: Path, real_root: Path) -> tuple[Path, str | None]:
+    """Resolve a snapshot file through its link chain, which must stay inside the cache root.
+
+    Returns the real file and the name of the first hop (the repo-level blob). Raises ValueError
+    for a link that leaves the root and OSError for a broken one.
+    """
+    current, first = path, None
+    for _ in range(_HOPS):
+        if not current.is_symlink():
+            break
+        target = Path(os.path.normpath(current.parent.resolve() / os.readlink(current)))
+        if not target.is_relative_to(real_root):
+            raise ValueError("outside")
+        if first is None:
+            first = target.name
+        current = target
+    else:
+        raise OSError("too many links")
+    real = path.resolve(strict=True)
+    if not real.is_relative_to(real_root):
+        raise ValueError("outside")
+    return real, first
+
+
+def _collect_hub(
+    store: str, root: Path, selector: str, by_magic: bool, fail: Report, note: Report
 ) -> list[StoreItem]:
+    """The Hugging Face cache layout (models--ORG--REPO/snapshots/COMMIT/FILE), also used by
+    recent llama.cpp inside LLAMA_CACHE. Snapshot files link to repo blobs, which may link on
+    into a cache-wide shared blob folder, so every hop is only required to stay in the root."""
     wanted = [s.casefold() for s in _segments(selector)]
     if len(wanted) > 2:
-        fail(f"hf-cache://{printable(selector, 100)}: expected ORG/REPO")
+        fail(f"{store}://{printable(selector, 100)}: expected ORG/REPO")
         return []
     items: list[StoreItem] = []
     try:
         entries = sorted(os.scandir(root), key=lambda e: e.name)
     except OSError:
         return []
+    real_root = root.resolve()
     for entry in entries:
         pieces = entry.name.removeprefix("models--").split("--")
         if not entry.name.startswith("models--") or len(pieces) != 2 or not all(pieces):
@@ -256,7 +322,6 @@ def _collect_hf(
         if [org.casefold(), repo.casefold()][: len(wanted)] != wanted:
             continue
         repo_dir = Path(entry.path)
-        real_repo = repo_dir.resolve()
         snapshots = repo_dir / "snapshots"
         with_files = 0
         try:
@@ -265,7 +330,7 @@ def _collect_hf(
             continue
         for commit in sorted(commits, key=lambda c: c.name):
             if not _HEX_REVISION.fullmatch(commit.name):
-                note(f"hf-cache://{org}/{repo}: skipped snapshot {printable(commit.name, 80)}")
+                note(f"{store}://{org}/{repo}: skipped snapshot {printable(commit.name, 80)}")
                 continue
             found = 0
             for folder, dirs, files in os.walk(commit.path, followlinks=False):
@@ -276,31 +341,50 @@ def _collect_hf(
                         continue
                     path = Path(folder) / name
                     rel = path.relative_to(commit.path).as_posix()
-                    display = f"hf-cache://{org}/{repo}@{commit.name[:7]}/{rel}"
+                    display = f"{store}://{org}/{repo}@{commit.name[:7]}/{rel}"
                     try:
-                        real = path.resolve(strict=True)
+                        real, first = _follow(path, real_root)
+                    except ValueError:
+                        fail(
+                            f"{printable(display, 200)}: the link leads outside the "
+                            f"{'Hugging Face' if store == HF_CACHE else 'llama.cpp'} cache, "
+                            "not scanned"
+                        )
+                        continue
                     except (OSError, RuntimeError):
                         note(f"{printable(display, 200)}: broken link, skipped")
-                        continue
-                    if not real.is_relative_to(real_repo):
-                        fail(
-                            f"{printable(display, 200)}: the link leads outside the repository "
-                            "folder, not scanned"
-                        )
                         continue
                     if not real.is_file() or not (by_name or has_gguf_magic(real)):
                         continue
                     found += 1
-                    hub = HubRef(org, repo, commit.name, rel)
+                    digest = first if first and _SHA256_NAME.fullmatch(first) else None
+                    hub = HubRef(org, repo, commit.name, rel, digest)
                     items.append(
-                        StoreItem(real, display, HF_CACHE, f"{org}/{repo}", _size(real), hub=hub)
+                        StoreItem(real, display, store, f"{org}/{repo}", _size(real), hub=hub)
                     )
             with_files += bool(found)
         if with_files > 1:
             main = _main_revision(repo_dir)
             where = f"refs/main points to {main[:7]}" if main else "refs/main is not set"
-            note(f"hf-cache://{org}/{repo}: {with_files} snapshots, {where}")
+            note(f"{store}://{org}/{repo}: {with_files} snapshots, {where}")
     return sorted(items, key=lambda i: i.display)
+
+
+def _collect_llamacpp(
+    root: Path, selector: str, by_magic: bool, fail: Report, note: Report
+) -> list[StoreItem]:
+    """Recent builds write the hub layout into LLAMA_CACHE, older ones flat files."""
+    flat = _collect_flat(LLAMACPP, root, selector, by_magic, note)
+    hub = _collect_hub(LLAMACPP, root, "", by_magic, fail, note)
+    if selector:
+        head = [s.casefold() for s in _segments(selector)]
+        hub = [
+            i
+            for i in hub
+            if fnmatch.fnmatchcase(i.display.removeprefix("llamacpp://"), selector)
+            or i.model.casefold().split("/")[: len(head)] == head
+        ]
+    return sorted(flat + hub, key=lambda i: i.display)
 
 
 def collect_root(
@@ -314,7 +398,9 @@ def collect_root(
     if store == OLLAMA:
         return _collect_ollama(root, selector, fail, note)
     if store == HF_CACHE:
-        return _collect_hf(root, selector, by_magic, fail, note)
+        return _collect_hub(HF_CACHE, root, selector, by_magic, fail, note)
+    if store == LLAMACPP:
+        return _collect_llamacpp(root, selector, by_magic, fail, note)
     return _collect_flat(store, root, selector, by_magic, note)
 
 
@@ -358,20 +444,30 @@ class StoreRow:
     models: int
     files: int
     size: int
+    note: str | None = None
+
+
+LLAMACPP_NOTE = (
+    "llama.cpp b8498 and later download into the Hugging Face cache unless LLAMA_CACHE is set, "
+    "so hf-cache:// covers those downloads; this root only holds older builds' files"
+)
 
 
 def store_rows(by_magic: bool, note: Report) -> list[StoreRow]:
     """One row per store root, counted without scanning anything."""
     rows: list[StoreRow] = []
     for store in STORES:
+        hint = LLAMACPP_NOTE if store == LLAMACPP and not os.environ.get("LLAMA_CACHE") else None
         for root in store_roots(store):
             if not root.is_dir():
-                rows.append(StoreRow(store, root, False, 0, 0, 0))
+                rows.append(StoreRow(store, root, False, 0, 0, 0, hint))
                 continue
             items = collect_root(store, root, "", by_magic, note, note)
             unique = {i.path: i.size for i in items if i.path is not None}
             models = len({i.model for i in items})
-            rows.append(StoreRow(store, root, True, models, len(unique), sum(unique.values())))
+            rows.append(
+                StoreRow(store, root, True, models, len(unique), sum(unique.values()), hint)
+            )
     return rows
 
 

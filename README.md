@@ -223,14 +223,18 @@ holup stores [--format json]                  # roots, model and file counts, si
 holup scan models/ --by-magic                 # also take files without .gguf that start with GGUF
 ```
 
-- Roots: `$OLLAMA_MODELS` or `~/.ollama/models`; `~/.lmstudio/models` and the legacy
+- Roots: `$OLLAMA_MODELS` or `~/.ollama/models`; `~/.lmstudio/models` (or the `downloadsFolder` in `~/.lmstudio/settings.json`, tried first), the legacy
   `~/.cache/lm-studio/models`; `$HF_HUB_CACHE`, `$HF_HOME/hub` or `~/.cache/huggingface/hub`;
-  `$LLAMA_CACHE` or `~/Library/Caches/llama.cpp` (macOS) or `~/.cache/llama.cpp`. A store that is
-  not there is a note on stderr. A name that matches nothing exits `2`, like a missing path.
+  `$LLAMA_CACHE` or `~/Library/Caches/llama.cpp` (macOS) or `~/.cache/llama.cpp`. llama.cpp b8498
+  and later downloads (`-hf`) into the Hugging Face cache unless `LLAMA_CACHE` is set, so
+  `hf-cache://` covers them; `llamacpp://` then only finds older builds' flat files. With
+  `LLAMA_CACHE` set, recent builds write the Hugging Face layout there and `llamacpp://` names
+  those files like `hf-cache://` does. A store that is not there is a note on stderr. A name that matches nothing exits `2`, like a missing path.
 - Names: `ollama://llama3.2:1b` (the default registry and `library/` are left out),
-  `lmstudio://PUBLISHER/REPO/file.gguf`, `hf-cache://ORG/REPO@abc1234/file.gguf` (the first seven
+  `lmstudio://PUBLISHER/REPO/file.gguf` (the embedding model LM Studio bundles under
+  `~/.lmstudio/.internal/bundled-models` is `lmstudio://bundled/PUBLISHER/REPO/file.gguf`), `hf-cache://ORG/REPO@abc1234/file.gguf` (the first seven
   characters of the snapshot commit; with several snapshots a note says which one `refs/main`
-  points to) and `llamacpp://file.gguf`. They are used in text, JSON and SARIF.
+  points to) and `llamacpp://file.gguf` (or `llamacpp://ORG/REPO@abc1234/file.gguf` for the hub layout). They are used in text, JSON and SARIF.
 - Ollama packages carry more than the GGUF. Every GGUF layer is scanned (`#projector` and
   `#adapter` are added to the name), and the text layers are checked: `HU501` (high) invisible
   characters in the template, system prompt or messages, `HU502` (medium) a URL in the system
@@ -243,7 +247,8 @@ holup scan models/ --by-magic                 # also take files without .gguf th
 - Manifests are untrusted. A manifest over 1 MiB, malformed JSON, a digest that is not
   `sha256:` and 64 lowercase hex digits, or a blob or manifest that resolves outside the store
   is refused for that model with exit `2`; the rest of the store is still scanned. The same
-  goes for a Hugging Face cache link that leaves its repository folder. Nothing in a store is
+  goes for a Hugging Face cache link chain that leaves the cache root (links through the
+  cache-wide shared blob folder of huggingface_hub 2.x are fine). Nothing in a store is
   written.
 
 ### AI-BOM
@@ -302,7 +307,9 @@ holup verify ollama://llama3.2:1b                             # against the blob
   file; several matches are an error that lists them. A size that differs from the Hub's is
   reported as a mismatch before any hashing. Files the Hub stores without LFS publish no SHA-256
   and are reported as not verifiable.
-- `hf-cache://` checks each snapshot file at that snapshot's commit. `ollama://` checks each
+- `hf-cache://` checks each snapshot file against the name of its repository blob, which is the
+  Hub's LFS SHA-256 (no network needed). Files copied without links have no blob name and are
+  checked against the Hub listing at that snapshot's commit. `ollama://` checks each
   GGUF blob against the digest in its name, the same check as `HU504` with `--verify-blobs`.
   Other stores need `--against` or `--sha256`.
 - Each file is `match`, `mismatch` (with both hashes) or `not verifiable`, followed by a summary.
@@ -323,7 +330,7 @@ apply. A realistic file is in [examples/holup.toml](examples/holup.toml).
 ```toml
 [policy]
 fail-on = "medium"              # the --fail-on flag, when given, wins
-violation-severity = "high"     # severity of HU601 to HU608
+violation-severity = "high"     # severity of HU601 to HU608 (HU609 is medium)
 
 [policy.severity]               # any rule: info, low, medium, high, critical or "off"
 HU205 = "off"
@@ -397,6 +404,61 @@ holup policy init [--output holup.toml]              # a commented starter; neve
 The GitHub Action takes the file as `policy:` (see below), and the pre-commit hook finds
 `holup.toml` by itself because hooks run from the repository root.
 
+### Baselines and suppressions
+
+To adopt holup in CI without fixing every existing finding first, record what is there now and
+fail only on what is new.
+
+```
+holup baseline create models --output holup-baseline.json   # commit this file
+holup scan models --baseline holup-baseline.json            # fails on new findings only
+holup baseline update models                                # accept the current state
+holup baseline update models --prune                        # only drop fixed entries
+```
+
+- `scan --baseline FILE` prints new findings as usual and counts the rest as baselined.
+  `--fail-on` (or the policy's) applies to new findings only. Entries whose finding is gone from
+  a scanned file are reported as fixed in the summary; entries of files that were not scanned
+  are left alone. `scan --baseline FILE --update-baseline` rewrites the file after the scan and
+  exits 0. `holup guard` takes `--baseline` too, and `holup.check(..., baseline=FILE)` does the
+  same in Python (`FileResult.baselined`, `Report.fixed`).
+- The file is JSON, sorted, with no timestamp and one finding per line, so a diff shows what
+  changed. Each entry has a `fingerprint`, the `file`, the `rule_id`, the `severity` and the
+  `message` (and `location` when there is one). The fingerprint is a SHA-256 of the rule id,
+  the file identity and the evidence. The identity is the path relative to the baseline file's
+  directory, or the name of a store or URL target (`ollama://llama3.2:1b`), so a store model
+  whose blob changed keeps it. The evidence is the finding's location (a metadata key, a tensor
+  or a template) when it has one, else its message. Byte offsets, severities and ordering are
+  not part of it, so unrelated edits to a file do not make old findings look new. Renaming a
+  local file does: its findings are new under the new name.
+- Policy findings are part of the baseline, and so is `HU609`. Findings hidden by `.holupignore`
+  or `[[suppress]]` are not recorded, so they show up as fixed if they were baselined before.
+- SARIF output sets `baselineState` on every result when a baseline is given: `new`,
+  `unchanged` for baselined findings and `absent` for fixed ones, so GitHub code scanning shows
+  the difference. JSON adds `baselined` and `fixed` per file and a `baseline` summary.
+
+A suppression says why a finding is accepted, who owns it and when to look again. Entries go in
+`holup.toml` (or `[[tool.holup.suppress]]` in `pyproject.toml`), outside the `[policy]` table:
+
+```toml
+[[suppress]]
+rule = "HU205"                 # a rule id or a glob such as "HU2*"; required
+path = "models/legacy/*"       # optional, matched like a policy override path
+reason = "vendor template, reviewed in SEC-123"   # required
+owner = "ml-platform"          # optional
+expires = 2027-06-30           # optional ISO date, valid through that day
+```
+
+- A missing or empty `reason`, an unknown key, a rule that matches nothing or a bad date is a
+  configuration error: the scan exits 2 and names the entry.
+- Suppressed findings are not reported or counted against `--fail-on`. They are counted in the
+  summary, printed with their reason in text, listed with reason, owner and expiry in JSON
+  (`suppressions`), and emitted in SARIF with `suppressions` of kind `external` and the
+  reason as justification.
+- After `expires` the entry stops suppressing. The findings it covered are reported again, with
+  one `HU609` finding per file naming the entry, and a note is printed on stderr.
+- `.holupignore` works exactly as before. `--no-policy` also skips suppressions.
+
 ### Ignore file
 
 `.holupignore` in the working directory is read automatically, or pass `--ignore-file`.
@@ -431,6 +493,7 @@ repos:
     fail-on: medium
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
     policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present
+    baseline: holup-baseline.json   # optional, fail only on findings not in the baseline
 ```
 
 Leave `fail-on` unset to use the policy's `fail-on`; a value there overrides the policy.

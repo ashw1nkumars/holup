@@ -4,6 +4,22 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## Unreleased
 
+### Added
+
+- Baselines. `holup baseline create TARGET... [--output FILE]` records the current findings in a
+  sorted, diff-friendly JSON file with a stable fingerprint per finding (rule, file identity and
+  the finding's location or message; never byte offsets or severities). `holup scan --baseline
+  FILE` reports only new findings, counts baselined ones, lists fixed ones and applies
+  `--fail-on` to new findings only. `holup baseline update [--prune]` and `scan --update-baseline`
+  rewrite the file. SARIF results carry `baselineState` (`new`, `unchanged`, `absent`). Also
+  available as `--baseline` on `holup guard`, `holup.check(..., baseline=...)` and the
+  `baseline` input of the GitHub Action.
+- Annotated suppressions. `[[suppress]]` entries in `holup.toml` (or `[[tool.holup.suppress]]`)
+  with `rule` (id or glob), `path`, a required `reason`, `owner` and an `expires` date. A missing
+  reason is a configuration error (exit 2). An expired entry stops suppressing and raises
+  `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
+  marked with `suppressions` in SARIF. `.holupignore` is unchanged.
+
 ### Fixed
 
 - Windows: scan results and reports use forward slashes for local paths, so JSON, SARIF and
@@ -13,6 +29,17 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The llama.cpp cache is found at `%LOCALAPPDATA%\llama.cpp` on Windows and under
   `$XDG_CACHE_HOME` on Linux, as llama.cpp itself places it.
 - The test suite and the Windows paths now run in CI on macOS and Windows.
+- `hf-cache://` and `holup verify hf-cache://` now work on caches written by huggingface_hub 2.x,
+  where snapshot files link to repository blobs that link on into the cache-wide shared blob
+  folder. Link chains must stay inside the cache root; a link that leaves it is still refused.
+  `holup verify hf-cache://` checks against the repository blob name (the Hub's LFS SHA-256).
+- `llamacpp://` reads the Hugging Face layout that recent llama.cpp writes into `LLAMA_CACHE` and
+  names those files `llamacpp://ORG/REPO@REV/FILE.gguf`; the flat layout of older builds still
+  works. `holup stores` and the README say that llama.cpp b8498 and later download into the
+  Hugging Face cache when `LLAMA_CACHE` is unset, which `hf-cache://` covers.
+- `lmstudio://` reads the models folder from `downloadsFolder` in `~/.lmstudio/settings.json`
+  (ignored when missing or malformed) and the bundled embedding model, named
+  `lmstudio://bundled/PUBLISHER/REPO/FILE.gguf`.
 - Remote scans now find the Hugging Face token the way `huggingface_hub` does: `HF_TOKEN`,
   `HUGGING_FACE_HUB_TOKEN`, the file at `HF_TOKEN_PATH`, then `$HF_HOME/token`
   (`~/.cache/huggingface/token`, written by `hf auth login`). `HF_HUB_DISABLE_IMPLICIT_TOKEN`
