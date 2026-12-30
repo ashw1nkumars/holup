@@ -41,6 +41,8 @@ TOP_KEYS = (
     "fail-on",
     "online",
     "known-bad",
+    "weights",
+    "weights-sample",
     "violation-severity",
     "severity",
     "allow",
@@ -121,6 +123,8 @@ class Policy:
     fail_on: str | None = None
     online: bool = False
     known_bad: str | None = None  # a known-bad list, relative to the policy file
+    weights: bool = False  # read tensor data of local files (rules HU331 to HU337)
+    weights_sample: int | None = None  # percent of each large tensor; None reads all
     violation_severity: Severity = Severity.HIGH
     severity: dict[str, Severity | None] = field(default_factory=dict)
     allow: Lists = field(default_factory=Lists)
@@ -185,6 +189,11 @@ class _Reader:
     def boolean(self, value: object, where: str) -> bool:
         if not isinstance(value, bool):
             raise self.error(where, f"expected true or false, found {_kind(value)}")
+        return value
+
+    def percent(self, value: object, where: str) -> int:
+        if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 100:
+            raise self.error(where, f"expected a whole number from 1 to 100, found {_kind(value)}")
         return value
 
     def text(self, value: object, where: str) -> str:
@@ -483,6 +492,10 @@ def parse_policy(
         fields["online"] = reader.boolean(document["online"], ".online")
     if "known-bad" in document:
         fields["known_bad"] = reader.text(document["known-bad"], ".known-bad")
+    if "weights" in document:
+        fields["weights"] = reader.boolean(document["weights"], ".weights")
+    if "weights-sample" in document:
+        fields["weights_sample"] = reader.percent(document["weights-sample"], ".weights-sample")
     if "violation-severity" in document:
         fields["violation_severity"] = reader.severity(
             document["violation-severity"], ".violation-severity"
@@ -859,6 +872,10 @@ def effective_toml(policy: Policy) -> str:
     ]
     if policy.known_bad:
         lines.insert(3, f"known-bad = {_toml_value(policy.known_bad)}")
+    if policy.weights:
+        lines.insert(3, "weights = true")
+    if policy.weights_sample:
+        lines.insert(3, f"weights-sample = {policy.weights_sample}")
     if policy.severity:
         lines += ["", "[policy.severity]"]
         lines += [f"{k} = {_toml_value(_level(v))}" for k, v in sorted(policy.severity.items())]
@@ -946,6 +963,11 @@ fail-on = "medium"
 # A known-bad list of SHA-256 values (rules HU801 to HU803), relative to this file. The
 # --known-bad flag overrides it.
 # known-bad = "known-bad.toml"
+# Read the tensor data of local files and look for NaN or infinite values, zeroed tensors and
+# broken quantization scales (rules HU331 to HU337). Slow on large models; `weights-sample`
+# reads only that percentage of each large tensor. The --weights flag turns it on too.
+# weights = false
+# weights-sample = 100
 # The severity of the policy findings HU601 to HU608.
 # violation-severity = "high"
 
