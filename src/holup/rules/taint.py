@@ -11,7 +11,6 @@ it slow. Nothing is rendered or evaluated.
 
 import re
 from collections.abc import Iterator
-from contextlib import suppress
 from dataclasses import dataclass, field
 
 from jinja2 import nodes
@@ -548,17 +547,38 @@ class _Taint:
         return []
 
 
-def find_triggers(tree: nodes.Template) -> list[Trigger]:
-    """Branches that test message content against a constant and then write literal text."""
+@dataclass(frozen=True)
+class Analysis:
+    triggers: list[Trigger]
+    rounds: int  # fixpoint rounds run
+    steps: int  # most evaluation steps either phase used
+    exhausted: bool  # the step cap stopped a phase early
+
+
+def analyze(tree: nodes.Template) -> Analysis:
+    """Run the analysis and report how much work it did."""
     taint = _Taint(tree)
-    with suppress(_OutOfSteps):
+    rounds = 0
+    exhausted = False
+    try:
         for _ in range(MAX_ROUNDS):
+            rounds += 1
             taint.changed = False
             taint.stmts(tree.body, taint.root)
             if not taint.changed:
                 break
+    except _OutOfSteps:
+        exhausted = True
+    steps = taint.steps
     taint.steps = 0
     taint.found = []
-    with suppress(_OutOfSteps):
+    try:
         taint.stmts(tree.body, taint.root)
-    return taint.found
+    except _OutOfSteps:
+        exhausted = True
+    return Analysis(taint.found, rounds, max(steps, taint.steps), exhausted)
+
+
+def find_triggers(tree: nodes.Template) -> list[Trigger]:
+    """Branches that test message content against a constant and then write literal text."""
+    return analyze(tree).triggers
