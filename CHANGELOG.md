@@ -2,6 +2,17 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- Remote scans now find the Hugging Face token the way `huggingface_hub` does: `HF_TOKEN`,
+  `HUGGING_FACE_HUB_TOKEN`, the file at `HF_TOKEN_PATH`, then `$HF_HOME/token`
+  (`~/.cache/huggingface/token`, written by `hf auth login`). `HF_HUB_DISABLE_IMPLICIT_TOKEN`
+  is honoured. The token still goes only to the endpoint's own origin.
+- HTTP 401 and 403 errors show the Hub's own reason (`X-Error-Code`, `X-Error-Message`), say
+  whether a token was sent and how holup looks for one, and mention fine-grained token access.
+
 ## 0.2.0
 
 The top ten features from `docs/roadmap.md`, and fixes for the false positives a scan of

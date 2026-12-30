@@ -123,8 +123,14 @@ and an error for that target. It is never reported as a finding.
 
 - Plain `http://` is refused except for localhost. Redirects (Hugging Face sends files to a CDN)
   are followed up to five times, and `--timeout` sets the per-request timeout (default 30 s).
-- `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent as a bearer token only to the Hugging Face
-  host, `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
+- The Hugging Face token is found the way `huggingface_hub` finds it: `HF_TOKEN`, then
+  `HUGGING_FACE_HUB_TOKEN`, then the file at `HF_TOKEN_PATH`, which defaults to `$HF_HOME/token`
+  (`~/.cache/huggingface/token`, where `hf auth login` writes it). `HF_HUB_DISABLE_IMPLICIT_TOKEN=1`
+  turns all of that off. The token is sent as a bearer token only to the Hugging Face host,
+  `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
+- On a 401 or 403 holup shows the reason the Hub gives (`X-Error-Code` and `X-Error-Message`), says
+  whether a token was sent and where it looks for one, and reminds you that a fine-grained token
+  needs read access to gated repos.
 - Reports name the target without its query string, so signed links are not printed.
 - It still reads no tensor data. A clean remote scan says nothing about the weights, and the
   bytes you scanned are not pinned: download the file later and it could differ, so scan what you
