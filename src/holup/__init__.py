@@ -9,7 +9,7 @@ The public API is lazy, so `import holup` stays cheap:
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 if TYPE_CHECKING:
     from holup.api import (

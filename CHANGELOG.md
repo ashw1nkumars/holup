@@ -2,7 +2,11 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## Unreleased
+## 0.3.0
+
+The five features a market check put next (payload carving, agent-command template rules, sanitize,
+offline template fingerprints, baselines), and the fixes that testing against real installs and on
+Windows found.
 
 ### Added
 
@@ -19,20 +23,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   browser scanner does the same. `holup.check(max_tail_bytes=...)` sets it from Python.
 - `holup carve FILE --output DIR` writes each identified region as an inert `.bin` file (owner
   read/write only) with a JSON manifest of offsets, lengths, SHA-256 and identification.
-- `HU016` findings now carry the offset of the unclaimed region.
-- Baselines. `holup baseline create TARGET... [--output FILE]` records the current findings in a
-  sorted, diff-friendly JSON file with a stable fingerprint per finding (rule, file identity and
-  the finding's location or message; never byte offsets or severities). `holup scan --baseline
-  FILE` reports only new findings, counts baselined ones, lists fixed ones and applies
-  `--fail-on` to new findings only. `holup baseline update [--prune]` and `scan --update-baseline`
-  rewrite the file. SARIF results carry `baselineState` (`new`, `unchanged`, `absent`). Also
-  available as `--baseline` on `holup guard`, `holup.check(..., baseline=...)` and the
-  `baseline` input of the GitHub Action.
-- Annotated suppressions. `[[suppress]]` entries in `holup.toml` (or `[[tool.holup.suppress]]`)
-  with `rule` (id or glob), `path`, a required `reason`, `owner` and an `expires` date. A missing
-  reason is a configuration error (exit 2). An expired entry stops suppressing and raises
-  `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
-  marked with `suppressions` in SARIF. `.holupignore` is unchanged.
+- Chat-template rules `HU115` to `HU119` for literal text a template writes that tells a user or
+  an agent to run downloaded or decoded code (`HU115`), read bytes out of the model file
+  (`HU116`), open a reverse shell or destroy data (`HU117`), send conversation content to a URL
+  through a markdown image or link, an HTML tag or `curl` (`HU118`), or run commands and hide it
+  from the user (`HU119`). Always-written text counts, not only triggered branches.
+- An evasion test set, `tests/data/templates/evasion/`, with one template per technique class
+  and a manifest of which rule catches each, plus four documented gaps.
 - `holup sanitize FILE --output OUT [--dry-run] [--format json]` writes a cleaned copy of a local
   GGUF file: it removes bytes after the last tensor (padding kept), strips invisible and
   bidirectional control characters from metadata strings and chat templates, and with options
@@ -41,24 +38,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `--template-from-upstream`). The input is never modified, the output is written atomically and
   verified byte by byte, tensor data is streamed, and a file that needs no change is copied
   byte for byte. Remote targets are refused.
-- `holup.gguf_write`, a GGUF writer (value encoders, header helpers, `write_gguf`).
-- Chat-template rules `HU115` to `HU119` for literal text a template writes that tells a user or
-  an agent to run downloaded or decoded code (`HU115`), read bytes out of the model file
-  (`HU116`), open a reverse shell or destroy data (`HU117`), send conversation content to a URL
-  through a markdown image or link, an HTML tag or `curl` (`HU118`), or run commands and hide it
-  from the user (`HU119`). Always-written text counts, not only triggered branches.
-- `holup.rules.fold`: one constant folder and symbolic output walker. It assembles `~`, `+`,
-  `join`, `replace`, `reverse`, slices, `format`, `%`, macros, namespaces, `set` blocks, loops
-  over constant lists and Python escapes, follows every branch, and stops at a fixed work limit
-  (reported as `HU107`). The text is also read after shell quote and `${IFS}` tricks, NFKC
-  folding, removal of invisible characters and decoding of base64 or hex blobs.
-- An evasion test set, `tests/data/templates/evasion/`, with one template per technique class
-  and a manifest of which rule catches each, plus four documented gaps.
-
-### Changed
-
-- `fold`, used by `HU111` and the other template rules, now handles filters, string methods and
-  formatting too, so a trigger string built with `join` or `replace` is still seen.
 - Offline template fingerprints. A database of the chat templates of about 150 official,
   ungated repositories ships as package data (`holup/data/template_fingerprints.json`, built by
   `scripts/make_fingerprints.py`). Every scan identifies each template as exact, equivalent
@@ -72,11 +51,34 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   regions (`HU803`), in the new category `intel`. Template hashes are always checked; whole
   files only when hashed anyway or with `--hash-files`. No indicators are shipped; see
   `examples/known-bad.example.toml`.
+- Baselines. `holup baseline create TARGET... [--output FILE]` records the current findings in a
+  sorted, diff-friendly JSON file with a stable fingerprint per finding (rule, file identity and
+  the finding's location or message; never byte offsets or severities). `holup scan --baseline
+  FILE` reports only new findings, counts baselined ones, lists fixed ones and applies
+  `--fail-on` to new findings only. `holup baseline update [--prune]` and `scan --update-baseline`
+  rewrite the file. SARIF results carry `baselineState` (`new`, `unchanged`, `absent`). Also
+  available as `--baseline` on `holup guard`, `holup.check(..., baseline=...)` and the
+  `baseline` input of the GitHub Action.
+- Annotated suppressions. `[[suppress]]` entries in `holup.toml` (or `[[tool.holup.suppress]]`)
+  with `rule` (id or glob), `path`, a required `reason`, `owner` and an `expires` date. A missing
+  reason is a configuration error (exit 2). An expired entry stops suppressing and raises
+  `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
+  marked with `suppressions` in SARIF. `.holupignore` is unchanged.
+- `holup.gguf_write`, a GGUF writer (value encoders, header helpers, `write_gguf`).
+- `holup.rules.fold`: one constant folder and symbolic output walker. It assembles `~`, `+`,
+  `join`, `replace`, `reverse`, slices, `format`, `%`, macros, namespaces, `set` blocks, loops
+  over constant lists and Python escapes, follows every branch, and stops at a fixed work limit
+  (reported as `HU107`). The text is also read after shell quote and `${IFS}` tricks, NFKC
+  folding, removal of invisible characters and decoding of base64 or hex blobs.
 
 ### Changed
 
 - `holup provenance` is offline by default. Add `--online` (or `--upstream`) for the previous
   behavior of asking the upstream repository.
+- `fold`, used by `HU111` and the other template rules, now handles filters, string methods and
+  formatting too, so a trigger string built with `join` or `replace` is still seen.
+- `HU016` findings now carry the offset of the unclaimed region.
+- The test suite now runs in CI on Windows as well as Linux.
 
 ### Fixed
 
@@ -88,7 +90,6 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   `$XDG_CACHE_HOME` on Linux, as llama.cpp itself places it.
 - Windows: Hugging Face cache links written as absolute paths are followed (the `\\?\` prefix Windows
   adds to a link target is dropped), and a template file saved with CRLF line endings is read as LF.
-- The test suite now runs in CI on Windows as well as Linux.
 - `hf-cache://` and `holup verify hf-cache://` now work on caches written by huggingface_hub 2.x,
   where snapshot files link to repository blobs that link on into the cache-wide shared blob
   folder. Link chains must stay inside the cache root; a link that leaves it is still refused.
