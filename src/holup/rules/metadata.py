@@ -7,7 +7,7 @@ import re
 from holup.findings import Finding, Rule, Severity
 from holup.gguf import INTEGER_TYPES, ArrayValue, GGUFFile, MetaEntry
 from holup.rules.template import TEMPLATE_KEY
-from holup.textutil import invisible_characters, printable
+from holup.textutil import URL_RE, invisible_characters, printable
 
 CAT = "metadata"
 MAX_STRING_CHARS = 1024 * 1024
@@ -98,7 +98,6 @@ KNOWN_NAMESPACES = frozenset(
 EXPECTED_STRING = frozenset({"general.architecture", "general.name", "tokenizer.ggml.model"})
 EXPECTED_INT = frozenset({"general.alignment", "general.quantization_version", "general.file_type"})
 
-_URL_RE = re.compile(r"(?i)\b(?:https?|ftp|wss?)://\S+")
 _B64_RE = re.compile(rf"[A-Za-z0-9+/_-]{{{BLOB_MIN_CHARS},}}={{0,2}}")
 _HEX_RE = re.compile(rf"[0-9a-fA-F]{{{BLOB_MIN_CHARS},}}")
 _MAGIC = (
@@ -213,7 +212,7 @@ def check(gguf: GGUFFile) -> list[Finding]:
 def _string_findings(entry: MetaEntry, where: str, text: str) -> list[Finding]:
     found: list[Finding] = []
     key = entry.key
-    url = _URL_RE.search(text)
+    url = URL_RE.search(text)
     if url and not _url_allowed(key):
         found.append(URL_IN_KEY.finding(printable(url.group(0), 60), where, entry.offset))
     compact = _compact(text)
