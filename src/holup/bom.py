@@ -22,6 +22,7 @@ from holup.findings import Severity
 from holup.ggml_types import FILE_TYPES, GGML_TYPES
 from holup.gguf import ArrayValue, GGUFFile
 from holup.licenses import spdx_id
+from holup.lineage import CYCLE, UNRESOLVED, Lineage, Node
 from holup.rules.template import TEMPLATE_KEY, extract_templates
 
 SCHEMA_URL = "http://cyclonedx.org/schema/bom-1.6.schema.json"
@@ -181,8 +182,60 @@ def card_licenses(card: Card) -> list[dict[str, object]]:
     return entries
 
 
+def _node_component(node: Node) -> dict[str, object]:
+    """An ancestor from the lineage walk, with its own ancestors nested in its pedigree."""
+    item: dict[str, object] = {"type": "machine-learning-model", "name": node.repo}
+    if node.commit:
+        item["version"] = node.commit
+    if node.licenses:
+        item["licenses"] = card_licenses(node.card)
+    if node.url:
+        item["externalReferences"] = [{"type": "vcs", "url": node.url}]
+    props = [("lineage-relation", node.relation), ("lineage-status", node.status)]
+    item["properties"] = [
+        _prop(k, v) for k, v in props if v and not (k.endswith("status") and v == "ok")
+    ]
+    below = [] if node.repeat_of is not None else _node_ancestors(node)
+    if below:
+        item["pedigree"] = {"ancestors": below}
+    return item
+
+
+def _node_ancestors(node: Node) -> list[dict[str, object]]:
+    return [_node_component(p) for p in node.parents if p.status not in (CYCLE, UNRESOLVED)]
+
+
+def _with_lineage(
+    ancestors: list[dict[str, object]],
+    bases: dict[int, dict[str, str | None]],
+    lineage: Lineage,
+) -> list[dict[str, object]]:
+    """Add the walked ancestry: onto the metadata's base models where one matches, else new."""
+    named = [n for n, base in bases.items() if base["name"] or base["repo_url"] or base["url"]]
+    placed: set[int] = set()
+    for item, n in zip(ancestors, named, strict=True):
+        url = (bases[n]["repo_url"] or "").lower().rstrip("/")
+        for index, node in enumerate(lineage.root.parents):
+            if index in placed or not node.url or not url.startswith(node.url.lower()):
+                continue
+            placed.add(index)
+            rich = _node_component(node)
+            for key in ("licenses", "properties", "pedigree"):
+                if key in rich and key not in item:
+                    item[key] = rich[key]
+            break
+    extra = [
+        _node_component(node)
+        for index, node in enumerate(lineage.root.parents)
+        if index not in placed and node.status not in (CYCLE, UNRESOLVED)
+    ]
+    return ancestors + extra
+
+
 def _ancestors(
-    bases: dict[int, dict[str, str | None]], cards: dict[int, Card] | None = None
+    bases: dict[int, dict[str, str | None]],
+    cards: dict[int, Card] | None = None,
+    lineage: Lineage | None = None,
 ) -> list[dict[str, object]]:
     ancestors: list[dict[str, object]] = []
     for n, base in bases.items():
@@ -206,6 +259,8 @@ def _ancestors(
         if cards and n in cards:
             item["licenses"] = card_licenses(cards[n])
         ancestors.append(item)
+    if lineage is not None and lineage.resolved:
+        return _with_lineage(ancestors, bases, lineage)
     return ancestors
 
 
@@ -339,7 +394,7 @@ def component(
     refs = _external_references(gguf, source, bases)
     if refs:
         out["externalReferences"] = refs
-    ancestors = _ancestors(bases, base_cards)
+    ancestors = _ancestors(bases, base_cards, result.lineage)
     if ancestors:
         out["pedigree"] = {"ancestors": ancestors}
     parameters: dict[str, object] = {}
