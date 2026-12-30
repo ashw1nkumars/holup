@@ -4,6 +4,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## Unreleased
 
+### Changed
+
+- `HU111` follows message content through the template: variables, set blocks, namespace
+  attributes, loops, macro arguments and return values, filters and string methods. A content
+  test now counts whether it uses `==`, `in`, `startswith`, `find`, a select test or an inline
+  conditional, and the finding says how the content reached it. Text passed to `raise_exception`
+  is not counted as emitted. Checked against the templates of 37 real models with no findings.
+
 ### Added
 
 - Consistency rules `HU301` to `HU306` (block indices, embedding width, vocabulary rows, head

@@ -194,8 +194,18 @@ did not write, so they should not change under you.
 - It does not look at tensor weights, so it cannot find a backdoor in the weights or tell that a
   model was trained to misbehave.
 - Chat-template and metadata checks are heuristics. They can flag harmless files (false
-  positives) and miss deliberate evasions, such as text assembled through variables the tool
-  does not track (false negatives). A clean result is not a statement that a file is safe.
+  positives) and miss deliberate evasions (false negatives). A clean result is not a statement
+  that a file is safe.
+- HU111 follows message content through the template: variables, set blocks, namespace
+  attributes, loops, macro arguments and return values, filters and string methods (lower,
+  strip, replace, split, join, slicing and similar), and sees it tested by `==`, `in`,
+  `startswith`, `find` and friends, select tests and inline conditionals. It does not track
+  the text a branch writes when that text is put in a variable and printed after the branch,
+  content reached through a computed name (`message[key]`, `|attr`), or a test against a value
+  that is not a string literal. It ignores control flow (a name that is tainted anywhere in its
+  scope counts as tainted), stops refining after a fixed number of passes and a fixed amount of
+  work on a hostile template, and reads the template without running it, so it cannot tell
+  whether a branch is reachable.
 - Big-endian files are detected but not parsed. GGUF version 1 is reported, not parsed.
 - No detection rates are claimed, because none were measured.
 
