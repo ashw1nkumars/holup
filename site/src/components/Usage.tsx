@@ -14,6 +14,7 @@ holup scan base.gguf --lora a.gguf --mmproj p.gguf   # check an adapter and a pr
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
+holup scan model.gguf --weights               # also read the tensors: NaN or infinite values and scales, zeroed tensors
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?

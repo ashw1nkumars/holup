@@ -11,7 +11,7 @@ Site: <https://ashw1nkumars.github.io/holup/>
 ![holup site: a scan report with the HOL UP stamp](docs/img/site-desktop-hero.png)
 
 Hol up, check that file before you load it. This tool reads a
-model file without executing anything and without loading tensor data, then reports structural
+model file without executing anything and, unless you ask for `--weights`, without loading tensor data, then reports structural
 problems and suspicious chat templates in a form that works for people and for CI.
 
 - Reader is memory-mapped, bounds-checked and capped. A malformed file produces findings, never
@@ -55,6 +55,7 @@ holup scan base.gguf --lora a.gguf --mmproj p.gguf   # check an adapter and a pr
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
+holup scan model.gguf --weights               # also read the tensors: NaN or infinite values and scales, zeroed tensors
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
@@ -538,6 +539,50 @@ A region hash may include or omit the zero padding that precedes the payload. Ma
 hashing, so a hit means this exact content is on your list, and a clean result only means it is
 not.
 
+### Weight checks
+
+By default holup never reads tensor data. `holup scan --weights` (or `holup.check(...,
+weights=True)`, or `weights = true` in the policy) reads it, for local files only, to find broken
+quantizations and crude tampering. Remote and `hf://` targets are skipped with a note and an
+`HU335` info finding: reading many gigabytes over the network is not what a remote scan is for.
+
+```
+holup scan model.gguf --weights               # read every tensor
+holup scan model.gguf --weights-sample 10     # read about 10% of each large tensor
+```
+
+| Rule | Severity | Finds |
+| --- | --- | --- |
+| `HU331` | high (medium if only infinities) | NaN or infinite values in an F32, F16, BF16 or F64 tensor |
+| `HU332` | high | a NaN or infinite scale (`d`, `dmin`, `m`, the super-block scales) in a block-quantized tensor |
+| `HU333` | medium (low for 1-D) | a float tensor that is entirely zero |
+| `HU334` | medium (low for 1-D) | every scale of a quantized tensor is zero, so it decodes to zero |
+| `HU335` | info | tensor data was not read (remote target, big-endian, unreadable header, past the end) |
+| `HU336` | info | what was read: tensors checked, bytes read, whether it was a sample |
+| `HU337` | info | tensor types that are not checked, with counts |
+
+How it stays fast: a float is NaN or infinite when its exponent bits are all ones, so holup tests
+the raw bytes with bulk slicing and byte tables instead of decoding values. A quantized tensor is
+tested through its half-precision scale fields only, read at the block stride, because every
+weight in a block is its integer times that scale. Memory is bounded (256 KiB chunks) and
+progress is shown on a terminal as for `verify`. On the 7.45 GB Qwen3.5-9B Q6_K file a full scan
+takes 2 to 4 seconds on a warm disk cache (3 to 4 GB/s here, 66 MB peak memory), and a cold disk is limited by the
+disk. `--weights-sample PERCENT` reads evenly spaced 1 MiB pieces of each tensor larger than
+4 MiB, always including the first and last, and smaller tensors in full. The trade-off: a
+sample misses damage that sits only in an unread piece, and "all zero" then means all zero in
+the part read (the message says so). A single bad scale in the middle of a big tensor can be
+missed by a sample and is never missed by a full read.
+
+Checked types: F32, F16, BF16, F64 and the scales of Q4_0, Q4_1, Q5_0, Q5_1, Q8_0, Q2_K to Q6_K,
+IQ1_S, IQ1_M, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ3_S, IQ4_NL, IQ4_XS, TQ1_0, TQ2_0, Q1_0 and
+Q2_0. The layouts come from `ggml/src/ggml-common.h` and `ggml-quants.c` at llama.cpp commit
+`2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5`. Other types (integers, MXFP4 and NVFP4, whose NaN
+encodings ggml does not define, Q8_1 and Q8_K) are listed by `HU337`, not guessed at.
+
+What it does not do: it does not look at the quantized values themselves, only at their scales, so
+a file whose values were edited without touching a scale passes. A zero scale on a single block
+is normal and is not reported. Values that are finite but wrong are out of reach.
+
 ### Compare two files
 
 `holup diff A B` answers "what did this re-upload change?" from the headers alone, so with remote
@@ -812,6 +857,7 @@ apply. A realistic file is in [examples/holup.toml](examples/holup.toml).
 fail-on = "medium"              # the --fail-on flag, when given, wins
 violation-severity = "high"     # severity of HU601 to HU608 (HU609 is medium)
 known-bad = "known-bad.toml"    # a known-bad list (HU801 to HU803), relative to this file
+weights = true                  # read tensor data of local files (HU331 to HU337); weights-sample = 10 for a sample
 
 [policy.severity]               # any rule: info, low, medium, high, critical or "off"
 HU205 = "off"
@@ -1036,8 +1082,9 @@ did not write, so they should not change under you.
 
 ## What it does not do
 
-- It does not look at tensor weights, so it cannot find a backdoor in the weights or tell that a
-  model was trained to misbehave.
+- It does not look at what the weights mean, so it cannot find a backdoor in them or tell that a
+  model was trained to misbehave. `--weights` only catches broken values (see
+  [Weight checks](#weight-checks)).
 - Chat-template and metadata checks are heuristics. They can flag harmless files (false
   positives) and miss deliberate evasions (false negatives). A clean result is not a statement
   that a file is safe.

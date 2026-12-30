@@ -8,7 +8,7 @@ from holup.textutil import printable
 
 
 class Meter:
-    """Progress and throughput on stderr while a file is hashed. Silent when `enabled` is False."""
+    """Progress and throughput on stderr while a file is hashed or read; silent when disabled."""
 
     def __init__(self, enabled: bool, stream=None) -> None:
         self.enabled = enabled
@@ -18,13 +18,13 @@ class Meter:
         self._shown = 0.0
         self._inline = False
 
-    def begin(self, display: str, total: int) -> None:
+    def begin(self, display: str, total: int, verb: str = "hashing") -> None:
         if not self.enabled:
             return
         self._total = total
         self._started = self._shown = time.monotonic()
         self._inline = self.stream.isatty()
-        print(f"holup: hashing {printable(display, 200)} ({human_size(total)})", file=self.stream)
+        print(f"holup: {verb} {printable(display, 200)} ({human_size(total)})", file=self.stream)
 
     def update(self, done: int) -> None:
         if not (self.enabled and self._inline):

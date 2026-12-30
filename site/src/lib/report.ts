@@ -1,4 +1,10 @@
-export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
+export const SEVERITIES = [
+  "critical",
+  "high",
+  "medium",
+  "low",
+  "info",
+] as const;
 export type Severity = (typeof SEVERITIES)[number];
 
 export interface Finding {
@@ -44,7 +50,9 @@ export interface Sample {
 export type Verdict = "hol-up" | "cleared";
 
 export function verdict(findings: Finding[]): Verdict {
-  return findings.some((f) => f.severity === "high" || f.severity === "critical")
+  return findings.some(
+    (f) => f.severity === "high" || f.severity === "critical",
+  )
     ? "hol-up"
     : "cleared";
 }
@@ -60,18 +68,27 @@ export interface CategoryCheck {
 }
 
 /** Categories whose rules run only on request, so a report without findings says nothing. */
-const OPT_IN_CATEGORIES = new Set(["provenance", "store", "policy", "intel", "signature"]);
+const OPT_IN_CATEGORIES = new Set([
+  "provenance",
+  "store",
+  "policy",
+  "intel",
+  "signature",
+  "weights",
+]);
 
 /**
  * One row per rule category in the catalog, plus any category only the report mentions.
  * An opt-in category (provenance needs `--online`, store runs only for Ollama targets, policy
  * runs only when a policy file exists, intel needs a known-bad list, signature needs a model.sig
- * beside the file) is listed only when the report has findings for it, because a pass would
+ * beside the file, weights needs `scan --weights`) is listed only when the report has findings for it, because a pass would
  * claim a check that may never have run.
  */
 export function checksFor(findings: Finding[], rules: Rule[]): CategoryCheck[] {
   const seen = new Set(findings.map((f) => f.category));
-  const categories = [...new Set([...rules.map((r) => r.category), ...seen])].filter(
+  const categories = [
+    ...new Set([...rules.map((r) => r.category), ...seen]),
+  ].filter(
     (category) => !OPT_IN_CATEGORIES.has(category) || seen.has(category),
   );
   return categories.map((category) => {
@@ -96,7 +113,8 @@ export function formatCount(n: number): string {
   return n.toLocaleString("en-US");
 }
 
-export type ParseResult = { ok: true; doc: ScanDocument } | { ok: false; error: string };
+export type ParseResult =
+  { ok: true; doc: ScanDocument } | { ok: false; error: string };
 
 export const MAX_REPORT_BYTES = 8 * 1024 * 1024;
 
@@ -109,8 +127,14 @@ function parseFinding(v: unknown): Finding | null {
   if (typeof rule_id !== "string" || typeof message !== "string") return null;
   if (typeof category !== "string") return null;
   if (!SEVERITIES.includes(severity as Severity)) return null;
-  if (location !== null && location !== undefined && typeof location !== "string") return null;
-  if (offset !== null && offset !== undefined && typeof offset !== "number") return null;
+  if (
+    location !== null &&
+    location !== undefined &&
+    typeof location !== "string"
+  )
+    return null;
+  if (offset !== null && offset !== undefined && typeof offset !== "number")
+    return null;
   return {
     rule_id,
     severity: severity as Severity,
@@ -124,8 +148,17 @@ function parseFinding(v: unknown): Finding | null {
 function parseFile(v: unknown): FileReport | null {
   if (!isRecord(v)) return null;
   const { path, size, gguf_version, findings, suppressed } = v;
-  if (typeof path !== "string" || typeof size !== "number" || !Array.isArray(findings)) return null;
-  if (gguf_version !== null && gguf_version !== undefined && typeof gguf_version !== "number") {
+  if (
+    typeof path !== "string" ||
+    typeof size !== "number" ||
+    !Array.isArray(findings)
+  )
+    return null;
+  if (
+    gguf_version !== null &&
+    gguf_version !== undefined &&
+    typeof gguf_version !== "number"
+  ) {
     return null;
   }
   const parsed = findings.map(parseFinding);
@@ -153,14 +186,20 @@ export function parseReport(text: string): ParseResult {
 /** Validate an already parsed report document. Never throws. */
 export function parseReportValue(raw: unknown): ParseResult {
   if (!isRecord(raw) || raw.tool !== "holup" || !Array.isArray(raw.files)) {
-    return { ok: false, error: "That JSON is not the output of holup scan --format json." };
+    return {
+      ok: false,
+      error: "That JSON is not the output of holup scan --format json.",
+    };
   }
   if (raw.files.length === 0) {
     return { ok: false, error: "The report lists no files." };
   }
   const files = raw.files.map(parseFile);
   if (files.some((f) => f === null)) {
-    return { ok: false, error: "The report has a file or finding in an unexpected shape." };
+    return {
+      ok: false,
+      error: "The report has a file or finding in an unexpected shape.",
+    };
   }
   return {
     ok: true,

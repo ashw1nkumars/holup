@@ -25,6 +25,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   answers errors with fixed JSON messages. The README has the threat model.
 - A `Dockerfile` for the service: pinned `python:3.12-slim` digest, non-root user, read-only
   filesystem friendly, `HEALTHCHECK`. No image is published.
+- Deep weight checks, opt in: `holup scan --weights`, `holup.check(..., weights=True)` or
+  `weights = true` in the policy read the tensor data of local files (remote targets are skipped
+  with a note and `HU335`). New category `weights`, rules `HU331` (NaN or infinite values in
+  F32, F16, BF16 or F64 tensors), `HU332` (NaN or infinite quantization scales), `HU333` (an
+  all-zero float tensor), `HU334` (all scales of a quantized tensor zero), `HU335` (data not
+  read), `HU336` (a summary of what was read) and `HU337` (types not checked). Floats are tested
+  on their raw bytes and quantized tensors through their half-precision scale fields only, with
+  bounded memory and progress output. `--weights-sample PERCENT` (policy `weights-sample`) reads
+  a fraction of each large tensor. The default scan still never reads tensor data. Layouts are
+  from llama.cpp commit `2a9fb59e7bac6e5c4d24c21bd2919214801cc7c5`.
 - `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
   `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
   `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF

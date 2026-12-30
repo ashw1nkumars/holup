@@ -267,10 +267,33 @@ def _add_check_flags(parser: argparse.ArgumentParser, judging: bool = True) -> N
         help="with --known-bad, also hash local files in full to check whole-file entries "
         "(slow for large models; Hugging Face files use the Hub's hash instead)",
     )
+    parser.add_argument(
+        "--weights",
+        action="store_true",
+        help="also read tensor data of local files and check it (rules HU331 to HU337): NaN or "
+        "infinite values and scales, zeroed tensors. Reads the whole file; slow on large models",
+    )
+    parser.add_argument(
+        "--weights-sample",
+        type=_percent,
+        metavar="PERCENT",
+        help="with --weights, read only this percentage (1 to 100) of each large tensor; "
+        "implies --weights",
+    )
     parser.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
     parser.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
     parser.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
     _add_remote_flags(parser)
+
+
+def _percent(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if not 1 <= value <= 100:
+        raise argparse.ArgumentTypeError("expected a whole number from 1 to 100")
+    return value
 
 
 def _add_target_args(parser: argparse.ArgumentParser) -> None:
@@ -785,6 +808,9 @@ def _scan_settings(
         hash_files=args.hash_files,
         by_magic=args.by_magic,
         verify_blobs=args.verify_blobs,
+        weights=args.weights,
+        weights_sample=args.weights_sample,
+        meter=Meter(getattr(args, "format", "text") == "text"),
         on_hash=on_hash,
         warn=report_failure,
         note=report_note,

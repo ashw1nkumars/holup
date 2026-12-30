@@ -181,6 +181,8 @@ def check(
     hash_files: bool = False,
     by_magic: bool = False,
     verify_blobs: bool = False,
+    weights: bool = False,
+    weights_sample: int | None = None,
     max_remote_bytes: int | None = None,
     timeout: float | None = None,
     max_tail_bytes: int | None = None,
@@ -204,6 +206,11 @@ def check(
     unless `fingerprints` is False. `known_bad` is a list (a path or a loaded `KnownBad`) of
     SHA-256 values to flag, see `holup.knownbad`; `hash_files` also hashes local files in full
     to check its whole-file entries. A bad list raises ValueError.
+
+    `weights` also reads the tensor data of local files and checks it (rules HU331 to HU337: NaN
+    or infinite values and quantization scales, zeroed tensors). It is slow on large models;
+    `weights_sample` (1 to 100) reads only that percentage of each large tensor and implies
+    `weights`. Remote targets are not read.
 
     `lora` and `mmproj` pair adapters and projectors with the one base model named as the target
     (see `holup scan BASE --lora A --mmproj P`): their findings include the pair checks.
@@ -240,6 +247,8 @@ def check(
         hash_files=hash_files,
         by_magic=by_magic,
         verify_blobs=verify_blobs,
+        weights=weights,
+        weights_sample=weights_sample,
     )
     names, roles = plan([str(t) for t in targets], [str(x) for x in lora], [str(x) for x in mmproj])
     outcome = run_scan(names, settings, roles=roles)
@@ -261,6 +270,8 @@ def require_clean(
     hash_files: bool = False,
     by_magic: bool = False,
     verify_blobs: bool = False,
+    weights: bool = False,
+    weights_sample: int | None = None,
     max_remote_bytes: int | None = None,
     timeout: float | None = None,
     max_tail_bytes: int | None = None,
@@ -284,6 +295,8 @@ def require_clean(
         hash_files=hash_files,
         by_magic=by_magic,
         verify_blobs=verify_blobs,
+        weights=weights,
+        weights_sample=weights_sample,
         max_remote_bytes=max_remote_bytes,
         timeout=timeout,
         max_tail_bytes=max_tail_bytes,
