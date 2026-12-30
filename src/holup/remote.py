@@ -409,6 +409,7 @@ class RemoteFile:
     display: str
     url: str
     repo: "HfTarget | None" = None  # the Hugging Face repository, for hf:// targets
+    path: str | None = None  # the file's path in that repository
 
 
 def url_file(url: str) -> RemoteFile:
@@ -468,6 +469,59 @@ def list_hf_files(target: HfTarget, options: RemoteOptions) -> list[str]:
     return names
 
 
+@dataclass(frozen=True)
+class HubFile:
+    """What the Hub publishes about one file. `sha256` is set only for Git LFS files."""
+
+    size: int | None
+    sha256: str | None
+
+
+@dataclass(frozen=True)
+class HubListing:
+    commit: str | None
+    files: dict[str, HubFile]
+
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _count(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _hub_file(item: dict) -> HubFile:
+    lfs = item.get("lfs")
+    if isinstance(lfs, dict):
+        digest = lfs.get("sha256")
+        digest = digest.lower() if isinstance(digest, str) else None
+        size = _count(lfs.get("size"))
+        return HubFile(
+            size if size is not None else _count(item.get("size")),
+            digest if digest and _SHA256.fullmatch(digest) else None,
+        )
+    return HubFile(_count(item.get("size")), None)
+
+
+def hf_blobs(target: HfTarget, options: RemoteOptions) -> HubListing:
+    """The repository's files with the sizes and LFS SHA-256 hashes the Hub publishes."""
+    url = (
+        f"{options.endpoint}/api/models/{target.org}/{target.repo}"
+        f"/revision/{quote(target.revision, safe='')}?blobs=true"
+    )
+    document = fetch_json(url, options)
+    siblings = document.get("siblings") if isinstance(document, dict) else None
+    if not isinstance(siblings, list):
+        raise RemoteError("the repository listing has an unexpected shape")
+    commit = document.get("sha") if isinstance(document, dict) else None
+    files: dict[str, HubFile] = {}
+    for item in siblings[:MAX_SIBLINGS]:
+        name = _safe_path(item.get("rfilename")) if isinstance(item, dict) else None
+        if name is not None:
+            files[name] = _hub_file(item)
+    return HubListing(commit if isinstance(commit, str) and commit.isalnum() else None, files)
+
+
 def hf_resolve_url(target: HfTarget, path: str, options: RemoteOptions) -> str:
     quoted = "/".join(quote(segment, safe="") for segment in path.split("/"))
     revision = quote(target.revision, safe="")
@@ -493,5 +547,6 @@ def hf_files(target: HfTarget, options: RemoteOptions) -> list[RemoteFile]:
     if not matched:
         raise RemoteError(what)
     return [
-        RemoteFile(target.display(n), hf_resolve_url(target, n, options), target) for n in matched
+        RemoteFile(target.display(n), hf_resolve_url(target, n, options), target, n)
+        for n in matched
     ]

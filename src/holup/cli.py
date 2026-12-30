@@ -12,10 +12,15 @@ from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
 from holup.gguf import ByteCapReached, GGUFFile, Limits
 from holup.ignore import IgnoreRules, load_ignore
+from holup.ollama import sha256_file
+from holup.progress import Meter
 from holup.remote import (
     HfTarget,
+    HubListing,
     RemoteFile,
     RemoteOptions,
+    display_url,
+    hf_blobs,
     hf_files,
     human_size,
     is_remote,
@@ -194,6 +199,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_remote_flags(diff)
 
+    bom = sub.add_parser("bom", help="write a CycloneDX ML-BOM for GGUF files")
+    bom.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory, URL or store")
+    bom.add_argument("--output", help="write the BOM to this file instead of stdout")
+    bom.add_argument(
+        "--hash",
+        action="store_true",
+        help="hash local and store files in full (hf:// hashes come from the Hub, no download)",
+    )
+    _add_remote_flags(bom)
+
     stores = sub.add_parser("stores", help="list the local model stores and what they hold")
     stores.add_argument("--format", choices=("text", "json"), default="text")
     _add_by_magic_flag(stores)
@@ -297,14 +312,15 @@ def _scan_item(
     options: RemoteOptions,
     verify: bool = False,
     on_hash: Callable[[StoreItem], None] | None = None,
+    header_hash: bool = False,
 ) -> ScanResult:
     if isinstance(item, RemoteFile):
-        return scan_remote(item, options, limits, ignore)
+        return scan_remote(item, options, limits, ignore, header_hash)
     if isinstance(item, StoreItem):
         if item.path is None:
             result = ScanResult(item.display, GGUFFile(size=0, path=item.display))
         else:
-            result = scan_path(item.path, limits)
+            result = scan_path(item.path, limits, header_hash=header_hash)
         result.path = item.display
         result.findings.extend(store_findings(item, verify, on_hash))
         if ignore is not None:
@@ -312,7 +328,7 @@ def _scan_item(
             result.suppressed = len(result.findings) - len(kept)
             result.findings = kept
         return result
-    return scan_path(item, limits, ignore)
+    return scan_path(item, limits, ignore, header_hash)
 
 
 def _scan_error(item: Item, exc: OSError) -> str:
@@ -588,6 +604,125 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     return EXIT_FINDINGS if report.differs else EXIT_OK
 
 
+Listings = dict[tuple[str, str, str], HubListing | None]
+
+
+def _hub_listing(
+    target: HfTarget, options: RemoteOptions, listings: Listings, shown: str
+) -> HubListing | None:
+    """The Hub's file listing for a repository revision, fetched once. None if it failed."""
+    key = (target.org, target.repo, target.revision)
+    if key not in listings:
+        try:
+            listings[key] = hf_blobs(target, options)
+        except OSError as exc:
+            listings[key] = None
+            _report_note(f"{printable(shown, 200)}: no Hub hashes: {printable(str(exc), 200)}")
+    return listings[key]
+
+
+def _hash_with_progress(path: Path, display: str) -> str:
+    meter = Meter(True)
+    meter.begin(display, path.stat().st_size)
+    try:
+        return sha256_file(path, meter.update)
+    finally:
+        meter.end()
+
+
+def _bom_source(
+    item: Item, result: ScanResult, args: argparse.Namespace, options: RemoteOptions, listings
+):
+    from holup.bom import Source
+
+    display = _display(item)
+    sha: str | None = None
+    origin: str | None = None
+    verified: bool | None = None
+    props: list[tuple[str, str]] = []
+    if isinstance(item, RemoteFile):
+        distribution = display_url(item.url)
+        if item.repo is not None and item.path is not None:
+            repo = item.repo
+            props += [("hub-repo", f"{repo.org}/{repo.repo}"), ("hub-revision", repo.revision)]
+            listing = _hub_listing(repo, options, listings, display)
+            info = listing.files.get(item.path) if listing else None
+            if listing and listing.commit:
+                props.append(("hub-commit", listing.commit))
+            if info is not None and info.sha256:
+                if info.size is not None and info.size != result.gguf.size:
+                    _report_note(f"{printable(display, 200)}: the Hub size differs, hash left out")
+                else:
+                    sha, origin = info.sha256, "hub-lfs"
+        elif args.hash:
+            _report_note(f"{printable(display, 200)}: --hash applies to local files only")
+        return Source(
+            display, display.rsplit("/", 1)[-1], distribution, sha, origin, None, tuple(props)
+        )
+    if isinstance(item, StoreItem):
+        name = display.partition("://")[2] or display
+        props.append(("store", item.store))
+        if item.digest:
+            sha, origin, verified = item.digest, "ollama-blob-name", False
+        if args.hash and item.path is not None:
+            actual = _hash_with_progress(item.path, display)
+            if item.digest and actual != item.digest:
+                props.append(("ollama-blob-digest", item.digest))
+                _report_note(f"{printable(display, 200)}: the blob does not match its digest")
+            sha, origin = (actual, "computed") if actual != item.digest else (sha, origin)
+            verified = actual == item.digest if item.digest else None
+            if item.digest is None:
+                origin = "computed"
+        return Source(display, name, None, sha, origin, verified, tuple(props))
+    if args.hash:
+        sha, origin = _hash_with_progress(item, display), "computed"
+    return Source(display, item.name, None, sha, origin)
+
+
+def _cmd_bom(args: argparse.Namespace) -> int:
+    from holup import bom
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    failed = False
+
+    def fail(message: str) -> None:
+        nonlocal failed
+        failed = True
+        _report_failure(message)
+
+    listings: Listings = {}
+    taken: set[str] = set()
+    components: list[dict[str, object]] = []
+    for item in _expand(args.targets, options, True, fail):
+        try:
+            result = _scan_item(item, Limits(), None, options, header_hash=True)
+            if result.gguf.version is None:
+                first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+                fail(f"{printable(result.path, 200)}: not a GGUF file ({first})")
+                continue
+            source = _bom_source(item, result, args, options, listings)
+        except OSError as exc:
+            fail(_scan_error(item, exc))
+            continue
+        components.append(bom.component(result, source, taken))
+    if not components:
+        if not failed:
+            _report_failure("nothing to describe: no GGUF files found")
+        return EXIT_USAGE
+    text = bom.render(bom.build_bom(components))
+    if args.output:
+        try:
+            Path(args.output).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"holup: cannot write {args.output}: {exc.strerror or exc}", file=sys.stderr)
+            return EXIT_USAGE
+    else:
+        sys.stdout.write(text)
+    return EXIT_USAGE if failed else EXIT_OK
+
+
 def _cmd_stores(args: argparse.Namespace) -> int:
     rows = store_rows(args.by_magic, _report_note)
     if args.format == "json":
@@ -651,6 +786,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "template": _cmd_template,
         "provenance": _cmd_provenance,
         "diff": _cmd_diff,
+        "bom": _cmd_bom,
         "stores": _cmd_stores,
         "rules": _cmd_rules,
     }
