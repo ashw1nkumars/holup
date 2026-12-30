@@ -4,6 +4,7 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
@@ -30,6 +31,8 @@ from holup.gguf import Limits
 from holup.guard import Execute, execute_command, run_guard
 from holup.ignore import IgnoreRules
 from holup.knownbad import KnownBad
+from holup.lineage import DEFAULT_DEPTH, DEFAULT_FETCHES, Lineage
+from holup.lineage import text_lines as lineage_text
 from holup.ollama import sha256_file
 from holup.pairing import plan
 from holup.pipeline import (
@@ -79,6 +82,7 @@ from holup.remote import (
     parse_hf,
 )
 from holup.report import FORMATS, render
+from holup.report import _finding_dict as finding_dict
 from holup.rules import ALL_RULES, rule_by_id
 from holup.rules.template import extract_templates
 from holup.runtimes import (
@@ -122,6 +126,16 @@ def _tail_bytes(text: str) -> int:
     if text.strip() == "0":
         return 0
     return _byte_size(text)
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
 
 
 def _seconds(text: str) -> float:
@@ -441,6 +455,37 @@ def build_parser() -> argparse.ArgumentParser:
     _add_upstream_flag(bom)
     _add_remote_flags(bom)
 
+    lineage = sub.add_parser(
+        "lineage",
+        help="walk a model's base-model chain, with the license at each step (needs network)",
+    )
+    lineage.add_argument(
+        "targets", nargs="+", metavar="TARGET", help="a GGUF file, URL or hf:// target"
+    )
+    lineage.add_argument(
+        "--online",
+        action="store_true",
+        help="for a local file or URL: follow the base models its metadata names (hf:// targets "
+        "always do)",
+    )
+    _add_upstream_flag(lineage)
+    lineage.add_argument("--format", choices=("text", "json"), default="text")
+    lineage.add_argument(
+        "--max-depth",
+        type=_positive_int,
+        default=DEFAULT_DEPTH,
+        metavar="N",
+        help=f"most steps to follow above the file (default {DEFAULT_DEPTH})",
+    )
+    lineage.add_argument(
+        "--max-requests",
+        type=_positive_int,
+        default=DEFAULT_FETCHES,
+        metavar="N",
+        help=f"most model cards to fetch per run (default {DEFAULT_FETCHES})",
+    )
+    _add_remote_flags(lineage)
+
     san = sub.add_parser(
         "sanitize", help="write a cleaned copy of a local GGUF file (the input is never changed)"
     )
@@ -645,6 +690,10 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
         print("model card cross-check:")
         for line in card_text_lines(result.card_check):
             print(line)
+    if result.lineage is not None and result.lineage.resolved:
+        print("base-model lineage:")
+        for line in lineage_text(result.lineage):
+            print(f"  {line}")
     print(f"findings: {len(result.findings)}")
     for finding in sorted(result.findings, key=lambda f: -f.severity):
         print(_finding_line(finding))
@@ -1147,6 +1196,66 @@ def _cmd_bom(args: argparse.Namespace) -> int:
     return EXIT_USAGE if failed else EXIT_OK
 
 
+def _cmd_lineage(args: argparse.Namespace) -> int:
+    from holup.lineage import lineage_dict, lineage_findings, trace
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    failed = False
+
+    def fail(message: str) -> None:
+        nonlocal failed
+        failed = True
+        report_failure(message)
+
+    cards = CardCache()
+    header_only = replace(options, max_tail_bytes=0)
+    seen: set[str] = set()
+    shown: list[tuple[Lineage, list[Finding]]] = []
+    for item in expand(args.targets, options, True, fail):
+        repo = item.repo if isinstance(item, RemoteFile) else None
+        if repo is None and not (args.online or args.upstream):
+            fail(f"{printable(item_display(item), 200)}: a local file needs --online or --upstream")
+            continue
+        if repo is not None:
+            if repo.display() in seen:
+                continue  # the files of one repository share their lineage
+            seen.add(repo.display())
+        try:
+            result = scan_item(item, Limits(), None, header_only)
+        except OSError as exc:
+            fail(scan_error(item, exc))
+            continue
+        lineage = trace(
+            result.gguf,
+            options,
+            cards,
+            path=result.path,
+            explicit=args.upstream,
+            repo=repo,
+            depth=args.max_depth,
+            fetches=args.max_requests,
+        )
+        shown.append((lineage, lineage_findings(lineage)))
+    if args.format == "json":
+        documents = [
+            {**lineage_dict(lin), "findings": [finding_dict(f) for f in found]}
+            for lin, found in shown
+        ]
+        print(json.dumps({"lineages": documents}, indent=2))
+    else:
+        for number, (lin, found) in enumerate(shown):
+            if number:
+                print()
+            print(f"file: {printable(lin.path, 200)}")
+            print("\n".join(lineage_text(lin)))
+            print(f"findings: {len(found)}")
+            for finding in sorted(found, key=lambda f: -f.severity):
+                print(_finding_line(finding))
+    return EXIT_USAGE if failed or not shown else EXIT_OK
+
+
 def _cmd_sanitize(args: argparse.Namespace) -> int:
     from holup import sanitize as san
 
@@ -1533,6 +1642,7 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "provenance": _cmd_provenance,
         "diff": _cmd_diff,
         "bom": _cmd_bom,
+        "lineage": _cmd_lineage,
         "verify": _cmd_verify,
         "verify-signature": _cmd_verify_signature,
         "carve": _cmd_carve,

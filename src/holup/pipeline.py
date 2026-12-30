@@ -208,9 +208,10 @@ def add_card_check(
     warn: Say = report_failure,
     asked: bool = True,
 ) -> CardCheck | None:
-    """Add HU209 to HU215 to a scan result. A card that cannot be read is listed in the report
+    """Add HU209 to HU219 to a scan result. A card that cannot be read is listed in the report
     (`holup inspect --online`, the JSON), not a finding and not a warning."""
     from holup.cardcheck import card_findings, check_cards
+    from holup.lineage import lineage_findings, trace
 
     repo = item.repo if isinstance(item, RemoteFile) else None
     shown = printable(result.path, 200)
@@ -223,6 +224,9 @@ def add_card_check(
             warn(f"{shown}: card check failed: {printable(str(exc), 200)}")
         return None
     findings = card_findings(check)
+    lineage = trace(result.gguf, options, cards, path=result.path, explicit=upstream, repo=repo)
+    findings += lineage_findings(lineage)
+    result.lineage = lineage
     if ignore is not None:
         kept = [f for f in findings if not ignore.suppresses(f, result.path)]
         result.suppressed += len(findings) - len(kept)

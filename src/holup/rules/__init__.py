@@ -7,6 +7,7 @@ from holup.rules import (
     cardcheck,
     consistency,
     intel,
+    lineage,
     metadata,
     payload,
     policy,
@@ -26,6 +27,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + template.RULES
     + metadata.RULES
     + cardcheck.RULES
+    + lineage.RULES
     + consistency.RULES
     + adapters.RULES
     + tokenizer.RULES

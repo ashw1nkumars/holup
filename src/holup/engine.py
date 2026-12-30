@@ -24,6 +24,7 @@ from holup.rules.payload import PayloadResult, inspect_payload
 if TYPE_CHECKING:
     from holup.baseline import BaselineEntry
     from holup.cardcheck import CardCheck
+    from holup.lineage import Lineage
     from holup.suppress import SuppressedFinding
 
 MAX_PER_RULE = 20
@@ -41,6 +42,7 @@ class ScanResult:
     file_sha256: str | None = None  # SHA-256 of the whole file, when it was hashed or published
     identities: list[Identity] = field(default_factory=list)  # chat templates vs the database
     card_check: "CardCheck | None" = None  # license and base model vs the model cards
+    lineage: "Lineage | None" = None  # the base-model chain, from the model cards
     suppressions: "list[SuppressedFinding]" = field(default_factory=list)  # hidden by [[suppress]]
     baseline_applied: bool = False
     baselined: list[Finding] = field(default_factory=list)  # known findings; `findings` is new

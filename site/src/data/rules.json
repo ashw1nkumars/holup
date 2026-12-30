@@ -350,6 +350,34 @@
     "rationale": "general.license is absent while the repository card or the base model's card names a custom, non-commercial or copyleft license. Anyone reading only the file cannot tell how it may be used. A missing license in front of a permissive one is common and not reported."
   },
   {
+    "id": "HU216",
+    "severity": "medium",
+    "category": "metadata",
+    "title": "License becomes more permissive up the base-model chain",
+    "rationale": "A model in the chain names a permissive license (MIT, Apache-2.0, BSD and the like) while an ancestor it was derived from, further up the chain than the file's own base model, names a custom, non-commercial or copyleft license. Nobody can grant more rights than they received, so every model below the point where the license changed carries a wrong license. Ancestors whose card names no license are skipped, so a gap does not hide it. The file against its direct base model is HU212."
+  },
+  {
+    "id": "HU217",
+    "severity": "low",
+    "category": "metadata",
+    "title": "Base-model chain loops back on itself",
+    "rationale": "A model's card names as its base a model that is, further up the chain, derived from it. No such history can be true, so at least one card is wrong, and a license or lineage check that follows the cards cannot finish. The walk stops at the repeated repository."
+  },
+  {
+    "id": "HU218",
+    "severity": "info",
+    "category": "metadata",
+    "title": "Base-model chain cannot be followed to its origin",
+    "rationale": "A model in the chain has a card that could not be read (gated or private, missing, or the Hub failed), so the licenses and base models above it are unknown. Low when the Hub answered that access is denied or the repository is gone, because the license of the original release cannot be confirmed; informational for other failures. Set HF_TOKEN to read gated cards."
+  },
+  {
+    "id": "HU219",
+    "severity": "low",
+    "category": "metadata",
+    "title": "Merged models have incompatible licenses",
+    "rationale": "A merge lists parents whose licenses cannot both be satisfied by one license grant: a copyleft license (GPL, CC-BY-SA) next to a license with usage restrictions, or two different custom or non-commercial licenses. The merged weights are derived from every parent, so whoever publishes them has to meet all of the terms. Permissive parents never conflict, and parents under the same license family agree."
+  },
+  {
     "id": "HU301",
     "severity": "high",
     "category": "consistency",
