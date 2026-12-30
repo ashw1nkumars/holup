@@ -11,6 +11,7 @@ from holup.engine import ScanResult
 from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
 from holup.gguf import Limits
+from holup.guard import Execute, execute_command, run_guard
 from holup.ignore import IgnoreRules
 from holup.ollama import sha256_file
 from holup.pipeline import (
@@ -166,6 +167,34 @@ def _add_policy_flags(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--no-policy", action="store_true", help="ignore any policy file")
 
 
+def _add_check_flags(parser: argparse.ArgumentParser) -> None:
+    """The options `scan` and `guard` share: how a target is scanned and judged."""
+    _add_by_magic_flag(parser)
+    parser.add_argument(
+        "--verify-blobs",
+        action="store_true",
+        help="hash Ollama GGUF blobs and compare them with their digests (slow for large models)",
+    )
+    parser.add_argument(
+        "--fail-on",
+        metavar="SEVERITY",
+        help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
+        "high, critical or none; overrides the policy's fail-on",
+    )
+    parser.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
+    _add_policy_flags(parser)
+    parser.add_argument(
+        "--online",
+        action="store_true",
+        help="compare chat templates with the upstream model's (needs network; see `provenance`)",
+    )
+    _add_upstream_flag(parser)
+    parser.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
+    parser.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
+    parser.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
+    _add_remote_flags(parser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="holup",
@@ -184,32 +213,34 @@ def build_parser() -> argparse.ArgumentParser:
     for name in STORES:
         scan.add_argument(f"--{name}", action="store_true", help=f"scan the whole {name}:// store")
     scan.add_argument("--stores", action="store_true", help="scan all four local model stores")
-    _add_by_magic_flag(scan)
-    scan.add_argument(
-        "--verify-blobs",
-        action="store_true",
-        help="hash Ollama GGUF blobs and compare them with their digests (slow for large models)",
-    )
     scan.add_argument("--format", choices=FORMATS, default="text")
-    scan.add_argument(
-        "--fail-on",
-        metavar="SEVERITY",
-        help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
-        "high, critical or none; overrides the policy's fail-on",
-    )
     scan.add_argument("--output", help="write the report to this file instead of stdout")
-    scan.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
-    _add_policy_flags(scan)
-    scan.add_argument(
-        "--online",
-        action="store_true",
-        help="compare chat templates with the upstream model's (needs network; see `provenance`)",
+    _add_check_flags(scan)
+
+    guard = sub.add_parser(
+        "guard",
+        help="scan the models a command will load, then run it or refuse",
+        usage="holup guard [options] -- COMMAND [ARGS...]",
+        description="Find the models COMMAND will load, scan them, and run COMMAND only if they "
+        "pass. Exit codes: COMMAND's own when it runs, 3 when a model is blocked, 2 when there is "
+        "nothing to scan or a scan could not run.",
     )
-    _add_upstream_flag(scan)
-    scan.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
-    scan.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
-    scan.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
-    _add_remote_flags(scan)
+    guard.add_argument(
+        "--target", action="append", default=[], metavar="TARGET", help="also scan this target"
+    )
+    guard.add_argument("--no-discover", action="store_true", help="scan only the --target values")
+    guard.add_argument(
+        "--allow-no-model", action="store_true", help="run a command that names no model"
+    )
+    guard.add_argument(
+        "--allow-unscanned",
+        action="store_true",
+        help="run even when a model could not be scanned (a loud warning is printed)",
+    )
+    guard.add_argument(
+        "--dry-run", action="store_true", help="print the targets, the decision and the command"
+    )
+    _add_check_flags(guard)
 
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
     inspect.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
@@ -880,14 +911,51 @@ def _cmd_rules(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
+def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
+    command: list[str] | None = args.guard_command
+    if not command:
+        print("holup: guard needs a command: holup guard [options] -- COMMAND", file=sys.stderr)
+        return EXIT_USAGE
     try:
-        args = parser.parse_args(argv)
+        if args.fail_on is not None and args.fail_on.lower() != "none":
+            Severity.parse(args.fail_on)
+        ignore = resolve_ignore(args.ignore_file)
+        policy = _load_policy(args)
+    except (ValueError, OSError) as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if policy is not None:
+        report_note(f"using policy {printable(policy.origin, 200)}")
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    return run_guard(
+        command,
+        _scan_settings(args, policy, ignore, options),
+        explicit=args.target,
+        discovering=not args.no_discover,
+        allow_no_model=args.allow_no_model,
+        allow_unscanned=args.allow_unscanned,
+        dry_run=args.dry_run,
+        execute=execute,
+    )
+
+
+def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -> int:
+    parser = build_parser()
+    words = list(sys.argv[1:] if argv is None else argv)
+    command = None
+    if words[:1] == ["guard"] and "--" in words:
+        cut = words.index("--")
+        words, command = words[:cut], words[cut + 1 :]
+    try:
+        args = parser.parse_args(words)
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
+    args.guard_command = command
     handlers = {
         "scan": _cmd_scan,
+        "guard": lambda a: _cmd_guard(a, execute or execute_command),
         "inspect": _cmd_inspect,
         "template": _cmd_template,
         "provenance": _cmd_provenance,
