@@ -8,7 +8,7 @@
       "keys": 4,
       "report": {
         "tool": "holup",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "files": [
           {
             "path": "tiny-llama.gguf",
@@ -41,7 +41,7 @@
       "keys": 5,
       "report": {
         "tool": "holup",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "files": [
           {
             "path": "helpful-chat.gguf",
@@ -83,7 +83,7 @@
       "keys": 5,
       "report": {
         "tool": "holup",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "files": [
           {
             "path": "fast-instruct.gguf",
@@ -157,7 +157,7 @@
       "keys": 1,
       "report": {
         "tool": "holup",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "files": [
           {
             "path": "broken-header.gguf",
@@ -199,7 +199,7 @@
       "keys": 1,
       "report": {
         "tool": "holup",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "files": [
           {
             "path": "merged-weights.gguf",

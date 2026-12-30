@@ -23,11 +23,11 @@ holup rules                                   # the rule catalog; \`holup rules 
 
 const PRE_COMMIT = `repos:
   - repo: https://github.com/ashw1nkumars/holup
-    rev: v0.2.0
+    rev: v0.3.0
     hooks:
       - id: holup`;
 
-const ACTION = `- uses: ashw1nkumars/holup@v0.2.0
+const ACTION = `- uses: ashw1nkumars/holup@v0.3.0
   with:
     paths: models
     fail-on: medium
