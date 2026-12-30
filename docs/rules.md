@@ -240,7 +240,7 @@ A URL inside a prompt template can steer a model that browses or follows links, 
 
 Severity: high. Category: chat-template.
 
-The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection. The text is followed through variables, namespace attributes, loops, macro arguments, filters and string methods, so copying it into a variable first does not hide the test.
+The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection. The text is followed through variables, namespace attributes, loops, macro arguments, filters and string methods, so copying it into a variable first does not hide the test. For a negated test (not in, !=) the else branch is the one that needs the trigger.
 
 ## HU112: Invisible or bidirectional control characters
 
@@ -330,7 +330,7 @@ A context length of 0 or above 16777216, a rope base or normalization epsilon th
 
 Severity: medium. Category: consistency.
 
-block_count promises blocks 0 to N-1, but some index has no blk.N.* tensor although other blocks do. The file is truncated, edited, or its block_count is wrong, and a loader will look for tensors that are not there. Files that are one shard of a split model are skipped.
+block_count promises blocks 0 to N-1, but some index has no blk.N.* tensor although other blocks do. The file is truncated, edited, or its block_count is wrong, and a loader will look for tensors that are not there. Files that are one shard of a split model are skipped, and so are the last nextn_predict_layers indices (multi-token-prediction blocks, which a file may omit) and files that hold only those blocks.
 
 ## HU401: Special-token id is not a valid token index
 
