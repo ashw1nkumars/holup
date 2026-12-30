@@ -20,6 +20,11 @@ inputs:
   policy:
     description: Path to a policy file. Empty means holup.toml or [tool.holup] if present.
     default: ""
+  baseline:
+    description: >-
+      Path to a baseline file from `holup baseline create`. Findings in it are not reported,
+      fail-on applies to new findings only, and SARIF results carry baselineState.
+    default: ""
   python-version:
     description: Python version used to run holup.
     default: "3.12"
@@ -41,11 +46,13 @@ runs:
         INPUT_IGNORE_FILE: ${{ inputs.ignore-file }}
         INPUT_SARIF_FILE: ${{ inputs.sarif-file }}
         INPUT_POLICY: ${{ inputs.policy }}
+        INPUT_BASELINE: ${{ inputs.baseline }}
       run: |
         mapfile -t paths <<< "$INPUT_PATHS"
         extra=()
         if [ -n "$INPUT_IGNORE_FILE" ]; then extra+=(--ignore-file "$INPUT_IGNORE_FILE"); fi
         if [ -n "$INPUT_POLICY" ]; then extra+=(--policy "$INPUT_POLICY"); fi
+        if [ -n "$INPUT_BASELINE" ]; then extra+=(--baseline "$INPUT_BASELINE"); fi
         if [ -n "$INPUT_SARIF_FILE" ]; then
           holup scan "${paths[@]}" "${extra[@]}" --format sarif --fail-on none \
             --output "$INPUT_SARIF_FILE"
