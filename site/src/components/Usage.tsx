@@ -33,7 +33,8 @@ const ACTION = `- uses: ashw1nkumars/holup@v0.3.0
     fail-on: medium
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
     policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present
-    baseline: holup-baseline.json   # optional, fail only on findings not in the baseline`;
+    baseline: holup-baseline.json   # optional, fail only on findings not in the baseline
+    step-summary: true        # optional, also write a Markdown summary to the job summary`;
 
 const blocks = [
   { id: "cli", title: "Command line", note: "Exit code 0 is clean, 1 is findings at or above --fail-on, 2 is a usage or I/O error.", code: CLI },
