@@ -103,7 +103,7 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 16 | Runtime compatibility and parser-CVE warnings | Detection | Medium | High | M | Later |
 | 17 | Signature verification | Supply chain | Medium | Medium | L | Later |
 | 18 | More report formats, SPDX 3 AI included | Workflow | Medium | Low | S | Done |
-| 19 | Adapters and projectors | Detection | Medium | Medium | M | Later |
+| 19 | Adapters and projectors | Detection | Medium | Medium | M | Done, #44 |
 | 20 | Model card and license cross-check | Supply chain | Medium | Medium | M | Done, #43 |
 | 21 | Hub watch | Reach | Medium | Medium | M | Later |
 | 22 | Deep weight checks | Detection | Medium | High | L | Later |
