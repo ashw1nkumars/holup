@@ -2,6 +2,24 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- More scan report formats: `holup scan --format gitlab` (GitLab SAST report 15.2.5, with a stable
+  `id` and primary identifier per finding), `junit` (JUnit XML, one `testsuite` per file and one
+  `testcase` per finding, a `failure` at or above `--fail-on`), `markdown` (a verdict, a table of
+  files and counts, then the findings, with every string from a model shown as a code span) and
+  `jsonl` (one JSON object per finding and per file error). The tests validate the GitLab and
+  JUnit reports against vendored schemas (`tests/data/gitlab`, `tests/data/junit`).
+- Baselines, `[[suppress]]` entries and `--fail-on` work the same in every format: `gitlab`
+  leaves baselined and suppressed findings out, `junit` marks them `skipped`, `jsonl` gives them a
+  `state`, `markdown` counts and lists them.
+- `holup bom --format spdx` writes an SPDX 3.0.1 document with the AI profile (`ai_AIPackage`,
+  base models, datasets, license, hashes, supplier) next to the CycloneDX output, validated in
+  the tests against the vendored SPDX 3.0.1 JSON schema (`tests/data/spdx3`).
+- The GitHub Action takes `step-summary: true` to write the Markdown summary to the job summary.
+
 ## 0.3.0
 
 The five features a market check put next (payload carving, agent-command template rules, sanitize,
