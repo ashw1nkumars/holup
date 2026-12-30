@@ -1,4 +1,5 @@
 import argparse
+import json
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
@@ -9,7 +10,7 @@ from holup.docs import rules_markdown
 from holup.engine import ScanResult, scan_path, scan_remote
 from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
-from holup.gguf import ByteCapReached, Limits
+from holup.gguf import ByteCapReached, GGUFFile, Limits
 from holup.ignore import IgnoreRules, load_ignore
 from holup.remote import (
     HfTarget,
@@ -24,6 +25,15 @@ from holup.remote import (
 from holup.report import FORMATS, render
 from holup.rules import ALL_RULES, rule_by_id
 from holup.rules.template import extract_templates
+from holup.stores import (
+    STORES,
+    StoreItem,
+    expand_store,
+    has_gguf_magic,
+    is_store,
+    store_findings,
+    store_rows,
+)
 from holup.textutil import printable
 
 EXIT_OK = 0
@@ -94,6 +104,15 @@ def _add_upstream_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_by_magic_flag(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--by-magic",
+        action="store_true",
+        help="in directories and stores, also take files without the .gguf extension that "
+        "start with GGUF",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="holup",
@@ -105,8 +124,18 @@ def build_parser() -> argparse.ArgumentParser:
     scan = sub.add_parser("scan", help="scan files and directories, for people or for CI")
     scan.add_argument(
         "paths",
-        nargs="+",
-        help="GGUF files, directories searched for *.gguf, https:// URLs or hf:// targets",
+        nargs="*",
+        help="GGUF files, directories searched for *.gguf, https:// URLs, hf:// targets or "
+        "store targets (ollama://, lmstudio://, hf-cache://, llamacpp://)",
+    )
+    for name in STORES:
+        scan.add_argument(f"--{name}", action="store_true", help=f"scan the whole {name}:// store")
+    scan.add_argument("--stores", action="store_true", help="scan all four local model stores")
+    _add_by_magic_flag(scan)
+    scan.add_argument(
+        "--verify-blobs",
+        action="store_true",
+        help="hash Ollama GGUF blobs and compare them with their digests (slow for large models)",
     )
     scan.add_argument("--format", choices=FORMATS, default="text")
     scan.add_argument(
@@ -165,6 +194,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_remote_flags(diff)
 
+    stores = sub.add_parser("stores", help="list the local model stores and what they hold")
+    stores.add_argument("--format", choices=("text", "json"), default="text")
+    _add_by_magic_flag(stores)
+
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
     rules.add_argument("ids", nargs="*", metavar="ID", help="show the full rationale for these")
@@ -202,15 +235,24 @@ def _print_inspect(result: ScanResult) -> None:
         print(_finding_line(finding))
 
 
-Item = Path | RemoteFile
+Item = Path | RemoteFile | StoreItem
 
 
-def _local_files(raw: str, expand_dirs: bool) -> Iterator[Path]:
+def _local_files(raw: str, expand_dirs: bool, by_magic: bool = False) -> Iterator[Path]:
     path = Path(raw)
     if expand_dirs and path.is_dir():
-        yield from sorted(p for p in path.rglob("*.gguf") if p.is_file() and not p.is_symlink())
+        found = (p for p in path.rglob("*") if p.is_file() and not p.is_symlink())
+        yield from sorted(
+            p for p in found if p.suffix.lower() == ".gguf" or (by_magic and has_gguf_magic(p))
+        )
     else:
         yield path
+
+
+def _display(item: Item) -> str:
+    if isinstance(item, Path):
+        return str(item)
+    return item.display
 
 
 def _expand(
@@ -218,11 +260,15 @@ def _expand(
     options: RemoteOptions,
     scanning: bool,
     fail: Callable[[str], None],
+    by_magic: bool = False,
+    note: Callable[[str], None] | None = None,
 ) -> list[Item]:
     """Turn targets into files. Anything that cannot be resolved is reported through `fail`."""
     items: list[Item] = []
     for raw in targets:
-        if raw.lower().startswith("hf://"):
+        if is_store(raw):
+            items.extend(expand_store(raw, by_magic, fail, note or _report_note))
+        elif raw.lower().startswith("hf://"):
             try:
                 items.extend(hf_files(parse_hf(raw), options))
             except (ValueError, OSError) as exc:
@@ -232,7 +278,7 @@ def _expand(
         elif scanning and not Path(raw).exists():
             fail(f"no such file or directory: {raw}")
         else:
-            items.extend(_local_files(raw, expand_dirs=scanning))
+            items.extend(_local_files(raw, expand_dirs=scanning, by_magic=by_magic))
     return items
 
 
@@ -245,14 +291,33 @@ def _remote_options(args: argparse.Namespace) -> RemoteOptions | None:
 
 
 def _scan_item(
-    item: Item, limits: Limits, ignore: IgnoreRules | None, options: RemoteOptions
+    item: Item,
+    limits: Limits,
+    ignore: IgnoreRules | None,
+    options: RemoteOptions,
+    verify: bool = False,
+    on_hash: Callable[[StoreItem], None] | None = None,
 ) -> ScanResult:
     if isinstance(item, RemoteFile):
         return scan_remote(item, options, limits, ignore)
+    if isinstance(item, StoreItem):
+        if item.path is None:
+            result = ScanResult(item.display, GGUFFile(size=0, path=item.display))
+        else:
+            result = scan_path(item.path, limits)
+        result.path = item.display
+        result.findings.extend(store_findings(item, verify, on_hash))
+        if ignore is not None:
+            kept = [f for f in result.findings if not ignore.suppresses(f, item.display)]
+            result.suppressed = len(result.findings) - len(kept)
+            result.findings = kept
+        return result
     return scan_path(item, limits, ignore)
 
 
 def _scan_error(item: Item, exc: OSError) -> str:
+    if isinstance(item, StoreItem):
+        return f"{printable(item.display, 300)}: {exc.strerror or exc}"
     if isinstance(item, RemoteFile):
         hint = "; raise --max-remote-bytes to allow more" if isinstance(exc, ByteCapReached) else ""
         return f"{printable(item.display, 300)}: {exc}{hint}"
@@ -261,6 +326,10 @@ def _scan_error(item: Item, exc: OSError) -> str:
 
 def _report_failure(message: str) -> None:
     print(f"holup: {message}", file=sys.stderr)
+
+
+def _report_note(message: str) -> None:
+    print(f"holup: note: {message}", file=sys.stderr)
 
 
 def _limits(args: argparse.Namespace) -> Limits:
@@ -331,11 +400,27 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         failures.append(message)
         _report_failure(message)
 
+    targets = list(args.paths)
+    if args.stores:
+        targets += [f"{name}://" for name in STORES]
+    else:
+        targets += [f"{name}://" for name in STORES if getattr(args, name.replace("-", "_"))]
+    if not targets:
+        print(
+            "holup: nothing to scan: give a path or a store flag such as --stores", file=sys.stderr
+        )
+        return EXIT_USAGE
+
+    def on_hash(item: StoreItem) -> None:
+        if args.format == "text":
+            size = human_size(item.size)
+            print(f"holup: hashing {printable(item.display, 200)} ({size})", file=sys.stderr)
+
     online = args.online or args.upstream is not None
     results: list[ScanResult] = []
-    for item in _expand(args.paths, options, True, fail):
+    for item in _expand(targets, options, True, fail, args.by_magic):
         try:
-            result = _scan_item(item, limits, ignore, options)
+            result = _scan_item(item, limits, ignore, options, args.verify_blobs, on_hash)
         except OSError as exc:
             fail(_scan_error(item, exc))
             continue
@@ -464,9 +549,7 @@ def _single_target(raw: str, options: RemoteOptions) -> Item | None:
         _report_failure(problems[0])
         return None
     if len(items) != 1:
-        shown = ", ".join(
-            printable(i.display, 200) for i in items[:20] if isinstance(i, RemoteFile)
-        )
+        shown = ", ".join(printable(_display(i), 200) for i in items[:20])
         _report_failure(
             f"{printable(raw, 200)} names {len(items)} files, diff needs exactly one: {shown}"
         )
@@ -505,6 +588,37 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     return EXIT_FINDINGS if report.differs else EXIT_OK
 
 
+def _cmd_stores(args: argparse.Namespace) -> int:
+    rows = store_rows(args.by_magic, _report_note)
+    if args.format == "json":
+        document = {
+            "tool": "holup",
+            "version": __version__,
+            "stores": [
+                {
+                    "store": r.store,
+                    "root": str(r.root),
+                    "exists": r.exists,
+                    "models": r.models,
+                    "files": r.files,
+                    "bytes": r.size,
+                }
+                for r in rows
+            ],
+        }
+        sys.stdout.write(json.dumps(document, indent=2, ensure_ascii=True) + "\n")
+        return EXIT_OK
+    for r in rows:
+        root = printable(str(r.root), 200)
+        if not r.exists:
+            print(f"{r.store:<9} {root}  not found")
+            continue
+        noun = "model" if r.models == 1 else "models"
+        files = "file" if r.files == 1 else "files"
+        print(f"{r.store:<9} {root}  {r.models} {noun}, {r.files} {files}, {human_size(r.size)}")
+    return EXIT_OK
+
+
 def _cmd_rules(args: argparse.Namespace) -> int:
     if args.markdown:
         sys.stdout.write(rules_markdown())
@@ -537,6 +651,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "template": _cmd_template,
         "provenance": _cmd_provenance,
         "diff": _cmd_diff,
+        "stores": _cmd_stores,
         "rules": _cmd_rules,
     }
     handler = handlers.get(args.command)

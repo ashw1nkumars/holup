@@ -355,5 +355,33 @@
     "category": "provenance",
     "title": "Chat template adds text the upstream template does not have",
     "rationale": "String constants or fixed text in the GGUF template do not appear in the upstream template. Added text becomes part of every prompt, which is how a poisoned template injects instructions. Read the added text before trusting the file."
+  },
+  {
+    "id": "HU501",
+    "severity": "high",
+    "category": "store",
+    "title": "Invisible characters in an Ollama template, system prompt or messages",
+    "rationale": "Zero-width, tag and bidirectional control characters make a layer read differently to a person than to the model. The template, system prompt and starting messages are all sent to the model, so hidden text in them is hidden instructions."
+  },
+  {
+    "id": "HU502",
+    "severity": "medium",
+    "category": "store",
+    "title": "URL in an Ollama system prompt or template",
+    "rationale": "A link in the system prompt or template reaches every conversation. It can steer a model toward a site, or turn into a tracking or exfiltration link when a client renders the model's output as Markdown."
+  },
+  {
+    "id": "HU503",
+    "severity": "info",
+    "category": "store",
+    "title": "The Ollama package sets a system prompt",
+    "rationale": "A system prompt shapes every conversation with the model. Most are harmless, but the one that ships with a model you pulled is text you did not write. The finding shows where it starts so you can read the rest with `ollama show --system`. This is visibility, not a verdict."
+  },
+  {
+    "id": "HU504",
+    "severity": "high",
+    "category": "store",
+    "title": "A layer does not match its digest",
+    "rationale": "Ollama names each blob by the SHA-256 of its content and the manifest lists the same digest. When the content hashes to something else, the layer was changed after it was pulled, or the store is damaged. Text layers are always verified; GGUF blobs only with --verify-blobs, because hashing many gigabytes is slow."
   }
 ]

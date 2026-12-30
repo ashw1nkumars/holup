@@ -84,6 +84,15 @@ describe("checksFor", () => {
       passed: false,
     });
   });
+  it("shows the store check only when the report has store findings", () => {
+    const stored: Finding = { ...find("high"), rule_id: "HU504", category: "store" };
+    expect(checksFor([], catalog).some((c) => c.category === "store")).toBe(false);
+    const checks = checksFor([stored], catalog);
+    expect(checks.find((c) => c.category === "store")).toMatchObject({
+      count: 1,
+      passed: false,
+    });
+  });
 });
 
 describe("parseReport", () => {

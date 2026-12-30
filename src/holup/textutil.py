@@ -1,5 +1,8 @@
+import re
 import unicodedata
 from collections import Counter
+
+URL_RE = re.compile(r"(?i)\b(?:https?|ftp|wss?)://\S+")
 
 
 def invisible_characters(text: str) -> Counter[str]:
