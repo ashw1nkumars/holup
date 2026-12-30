@@ -483,6 +483,48 @@
     "rationale": "Ollama names each blob by the SHA-256 of its content and the manifest lists the same digest. When the content hashes to something else, the layer was changed after it was pulled, or the store is damaged. Text layers are always verified; GGUF blobs only with --verify-blobs, because hashing many gigabytes is slow."
   },
   {
+    "id": "HU901",
+    "severity": "high",
+    "category": "runtime",
+    "title": "llama.cpp version has a known GGUF parser advisory",
+    "rationale": "The llama.cpp build found on this machine, or named by the command `guard` wraps, is older than the build that fixed a published vulnerability in how llama.cpp reads GGUF files (CVE or GitHub security advisory). A crafted model can crash the loader or corrupt memory, so a clean scan does not make an old runtime safe. The finding names each advisory, the build that fixed it and the primary source. The severity is the advisory's."
+  },
+  {
+    "id": "HU902",
+    "severity": "high",
+    "category": "runtime",
+    "title": "Ollama version has a known GGUF loader advisory",
+    "rationale": "The Ollama version found on this machine, or named by the command `guard` wraps, is affected by a published vulnerability in how Ollama reads GGUF files when a model is created or pulled. Some entries have no fixed version recorded; update to the latest release. The severity is the advisory's."
+  },
+  {
+    "id": "HU903",
+    "severity": "info",
+    "category": "runtime",
+    "title": "Runtime version could not be determined",
+    "rationale": "holup ran the program's version flag, with a short timeout, and could not read a version from what it printed (or it did not answer). Advisories cannot be matched, so no claim is made either way. This is visibility, not a verdict."
+  },
+  {
+    "id": "HU904",
+    "severity": "medium",
+    "category": "runtime",
+    "title": "Chat template uses syntax llama.cpp's template engine cannot parse",
+    "rationale": "llama.cpp has its own Jinja engine (common/jinja). It parses set, if, for, macro, call, filter, break and continue, and nothing else: no do, with, block, extends, include, import, autoescape or raw, no `**`, no recursive loops. A template that uses one fails to parse, so llama-server --jinja refuses to start with it, and Ollama is unaffected because it uses another engine. Only constructs confirmed in the engine's source at the commit recorded in the finding are reported."
+  },
+  {
+    "id": "HU905",
+    "severity": "low",
+    "category": "runtime",
+    "title": "Chat template uses a filter, test, method or function llama.cpp's engine lacks",
+    "rationale": "The template calls a filter, `is` test, method or global function that no value type in llama.cpp's template engine provides, such as the escape filter or str.find. It parses, and fails with an error the first time a request reaches it, or silently renders something else for an undefined value. Low because the construct may sit in a branch that is never taken. Only names missing from the engine's source at the commit recorded in the finding are reported."
+  },
+  {
+    "id": "HU906",
+    "severity": "info",
+    "category": "runtime",
+    "title": "Architecture is not one llama.cpp knows",
+    "rationale": "general.architecture names an architecture that is not in llama.cpp's table at the commit recorded in the finding. A llama.cpp build from before the architecture was added, or from after it was removed, refuses to load the file; files meant for other tools that use GGUF (image models, for example) show up here too. Information only: a newer llama.cpp may know it."
+  },
+  {
     "id": "HU601",
     "severity": "high",
     "category": "policy",
