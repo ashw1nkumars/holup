@@ -33,6 +33,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   reason is a configuration error (exit 2). An expired entry stops suppressing and raises
   `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
   marked with `suppressions` in SARIF. `.holupignore` is unchanged.
+- `holup sanitize FILE --output OUT [--dry-run] [--format json]` writes a cleaned copy of a local
+  GGUF file: it removes bytes after the last tensor (padding kept), strips invisible and
+  bidirectional control characters from metadata strings and chat templates, and with options
+  closes gaps between tensors (`--remove-gaps`), zeroes unclaimed bytes (`--zero-unclaimed`) and
+  replaces chat templates from a file or from the upstream model (`--template-file`,
+  `--template-from-upstream`). The input is never modified, the output is written atomically and
+  verified byte by byte, tensor data is streamed, and a file that needs no change is copied
+  byte for byte. Remote targets are refused.
+- `holup.gguf_write`, a GGUF writer (value encoders, header helpers, `write_gguf`).
 
 ### Fixed
 
