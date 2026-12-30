@@ -28,6 +28,8 @@ thresholds behave the same. Nothing is printed.
 | `fail_on` | A severity (`"info"` to `"critical"`) or `"none"`. Wins over the policy's `fail-on`. Default: the policy's, else `"medium"`. |
 | `online` | Compare chat templates with the upstream model's, as `scan --online` does. Needs network. |
 | `upstream` | `"hf://ORG/REPO[@REV]"`, to compare against that repository instead. |
+| `fingerprints` | Compare chat templates with the official ones in the offline database (default `True`), as `scan` does unless `--no-fingerprints`. |
+| `known_bad`, `hash_files` | A known-bad list (a path, or a `holup.knownbad.KnownBad`) and, as `--hash-files`, whether to hash local files in full for its whole-file entries. A bad list raises `ValueError`. |
 | `ignore_file` | Path (or parsed rules). Default: `.holupignore` if present. |
 | `baseline` | Path to a file from `holup baseline create` (or a `holup.Baseline` from `holup.load_baseline(path)`). Baselined findings leave `findings`, only new ones can fail the report. A bad file raises `holup.BaselineError`. |
 | `by_magic`, `verify_blobs` | As the CLI flags of the same names. |

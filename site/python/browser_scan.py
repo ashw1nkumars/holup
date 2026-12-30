@@ -14,6 +14,7 @@ import json
 from holup.engine import ScanResult, analyze
 from holup.gguf import NeedMoreData, PrefixSource, parse_source
 from holup.payload import unclaimed_regions
+from holup.pipeline import add_offline_provenance
 from holup.remote import DEFAULT_TAIL_BYTES
 from holup.report import render_json
 from holup.rules.payload import inspect_payload, plan_regions, planned_ranges
@@ -59,6 +60,7 @@ def scan(
         ranges = _Chunks([int(x) for x in tail_starts], [_bytes(c) for c in tail_chunks])  # type: ignore[attr-defined]
     payload = inspect_payload(gguf, source, ranges, budget)
     result = ScanResult(name, gguf, analyze(gguf, payload))
+    add_offline_provenance(result, None)
     return json.dumps(
         {
             "report": json.loads(render_json([result])),

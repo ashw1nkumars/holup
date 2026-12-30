@@ -290,6 +290,30 @@ def fetch_bytes(url: str, options: RemoteOptions, max_bytes: int, accept: str = 
     return body
 
 
+def fetch_range(url: str, options: RemoteOptions, start: int, length: int) -> bytes:
+    """Exactly `length` bytes at `start`, by one Range request. Raises RemoteError."""
+    if length <= 0 or length > options.max_bytes:
+        raise RemoteError(f"a range of {length} bytes is outside the byte limit")
+    end = start + length - 1
+    resp = _open(url, {"Range": f"bytes={start}-{end}"}, options)
+    try:
+        if resp.status != 206:
+            raise (
+                _http_error(resp, options.token is not None)
+                if resp.status != 200
+                else (RemoteError("server ignores Range requests"))
+            )
+        found = _CONTENT_RANGE.fullmatch((resp.header("Content-Range") or "").strip())
+        if not found or (int(found[1]), int(found[2])) != (start, end):
+            raise RemoteError("server answered a different range than requested")
+        body = resp.read(length + 1)
+    finally:
+        resp.close()
+    if len(body) != length:
+        raise RemoteError("server sent a different number of bytes than requested")
+    return body
+
+
 def fetch_json(url: str, options: RemoteOptions, max_bytes: int = MAX_JSON_BYTES) -> object:
     body = fetch_bytes(url, options, max_bytes, "application/json")
     try:

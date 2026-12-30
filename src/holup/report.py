@@ -8,6 +8,7 @@ from urllib.parse import quote
 from holup import __version__
 from holup.engine import ScanResult
 from holup.findings import Finding, Severity
+from holup.fingerprints import identity_dict
 from holup.remote import human_size, is_remote
 from holup.rules import ALL_RULES
 from holup.stores import is_store
@@ -119,6 +120,7 @@ def _file_dict(r: ScanResult) -> dict[str, object]:
         "path": r.path,
         "size": r.gguf.size,
         "gguf_version": r.gguf.version,
+        "chat_templates": [identity_dict(i) for i in r.identities],
         "findings": [_finding_dict(f) for f in _ordered(r.findings)],
         "suppressed": r.suppressed,
         "suppressions": [

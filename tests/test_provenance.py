@@ -39,8 +39,12 @@ def model(template=None, named=None, base=(), count=None) -> bytes:
     return build(meta)
 
 
-def run(capsys, *argv: str) -> tuple[int, str, str]:
-    code = main(list(argv))
+def run(capsys, *argv: str, offline: bool = False) -> tuple[int, str, str]:
+    """Run the CLI. `provenance` is made `--online` here: these tests use the fake Hub."""
+    args = list(argv)
+    if args[:1] == ["provenance"] and not offline:
+        args.insert(1, "--online")
+    code = main(args)
     captured = capsys.readouterr()
     return code, captured.out, captured.err
 
