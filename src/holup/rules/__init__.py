@@ -4,6 +4,7 @@ from holup.findings import Finding, Rule
 from holup.gguf import GGUFFile
 from holup.rules import (
     consistency,
+    intel,
     metadata,
     policy,
     provenance,
@@ -22,6 +23,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + consistency.RULES
     + tokenizer.RULES
     + provenance.RULES
+    + intel.RULES
     + store.RULES
     + policy.RULES
 )

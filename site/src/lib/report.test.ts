@@ -93,6 +93,15 @@ describe("checksFor", () => {
       passed: false,
     });
   });
+  it("shows the intel check only when the report has known-bad findings", () => {
+    const intel: Finding = { ...find("high"), rule_id: "HU802", category: "intel" };
+    expect(checksFor([], catalog).some((c) => c.category === "intel")).toBe(false);
+    const checks = checksFor([intel], catalog);
+    expect(checks.find((c) => c.category === "intel")).toMatchObject({
+      count: 1,
+      passed: false,
+    });
+  });
   it("shows the policy check only when the report has policy findings", () => {
     const policy: Finding = { ...find("high"), rule_id: "HU601", category: "policy" };
     expect(checksFor([], catalog).some((c) => c.category === "policy")).toBe(false);

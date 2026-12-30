@@ -34,7 +34,16 @@ POLICY_FILE = "holup.toml"
 PYPROJECT_FILE = "pyproject.toml"
 MAX_LISTED = 8
 
-TOP_KEYS = ("fail-on", "online", "violation-severity", "severity", "allow", "deny", "require")
+TOP_KEYS = (
+    "fail-on",
+    "online",
+    "known-bad",
+    "violation-severity",
+    "severity",
+    "allow",
+    "deny",
+    "require",
+)
 TABLE_KEYS = (*TOP_KEYS, "override")
 LIST_KEYS = ("licenses", "architectures", "quantized-by", "sources", "file-types")
 REQUIRE_KEYS = ("license", "base-model", "source", "provenance", "max-size")
@@ -88,6 +97,7 @@ class Policy:
     root: str = "policy"  # the table that held it, for messages
     fail_on: str | None = None
     online: bool = False
+    known_bad: str | None = None  # a known-bad list, relative to the policy file
     violation_severity: Severity = Severity.HIGH
     severity: dict[str, Severity | None] = field(default_factory=dict)
     allow: Lists = field(default_factory=Lists)
@@ -356,6 +366,8 @@ def parse_policy(document: dict[str, object], origin: str, base: Path, root: str
         fields["fail_on"] = reader.severity(document["fail-on"], ".fail-on", none=True)
     if "online" in document:
         fields["online"] = reader.boolean(document["online"], ".online")
+    if "known-bad" in document:
+        fields["known_bad"] = reader.text(document["known-bad"], ".known-bad")
     if "violation-severity" in document:
         fields["violation_severity"] = reader.severity(
             document["violation-severity"], ".violation-severity"
@@ -669,6 +681,8 @@ def effective_toml(policy: Policy) -> str:
         f"online = {_toml_value(policy.runs_provenance)}",
         f"violation-severity = {_toml_value(policy.violation_severity.label)}",
     ]
+    if policy.known_bad:
+        lines.insert(3, f"known-bad = {_toml_value(policy.known_bad)}")
     if policy.severity:
         lines += ["", "[policy.severity]"]
         lines += [f"{k} = {_toml_value(_level(v))}" for k, v in sorted(policy.severity.items())]
@@ -720,6 +734,9 @@ fail-on = "medium"
 # Compare chat templates with the upstream model's (needs network). Implied by
 # require.provenance.
 # online = false
+# A known-bad list of SHA-256 values (rules HU801 to HU803), relative to this file. The
+# --known-bad flag overrides it.
+# known-bad = "known-bad.toml"
 # The severity of the policy findings HU601 to HU608.
 # violation-severity = "high"
 

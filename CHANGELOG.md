@@ -2,6 +2,29 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Offline template fingerprints. A database of the chat templates of about 150 official,
+  ungated repositories ships as package data (`holup/data/template_fingerprints.json`, built by
+  `scripts/make_fingerprints.py`). Every scan identifies each template as exact, equivalent
+  (layout only), similar or unknown, shown by `holup inspect`, `holup provenance` and the JSON
+  report (`chat_templates`). `HU113` and `HU114` now also run offline, only for a template that
+  is a variant of the official template of a base model the file names (its metadata, or the
+  `hf://` repository without `-GGUF`). `scan --no-fingerprints` and `check(fingerprints=False)`
+  turn it off.
+- Known-bad lists. `scan --known-bad FILE` (TOML or JSON, also `known-bad` in the policy)
+  flags SHA-256 values of whole files (`HU801`), chat templates (`HU802`) and unclaimed byte
+  regions (`HU803`), in the new category `intel`. Template hashes are always checked; whole
+  files only when hashed anyway or with `--hash-files`. No indicators are shipped; see
+  `examples/known-bad.example.toml`.
+
+### Changed
+
+- `holup provenance` is offline by default. Add `--online` (or `--upstream`) for the previous
+  behavior of asking the upstream repository.
+
 ## 0.2.0
 
 The top ten features from `docs/roadmap.md`, and fixes for the false positives a scan of

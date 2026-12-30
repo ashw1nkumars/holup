@@ -14,6 +14,7 @@
             "path": "tiny-llama.gguf",
             "size": 960,
             "gguf_version": 3,
+            "chat_templates": [],
             "findings": [],
             "suppressed": 0
           }
@@ -45,6 +46,7 @@
             "path": "helpful-chat.gguf",
             "size": 1152,
             "gguf_version": 3,
+            "chat_templates": [],
             "findings": [
               {
                 "rule_id": "HU111",
@@ -85,6 +87,7 @@
             "path": "fast-instruct.gguf",
             "size": 1088,
             "gguf_version": 3,
+            "chat_templates": [],
             "findings": [
               {
                 "rule_id": "HU102",
@@ -157,6 +160,7 @@
             "path": "broken-header.gguf",
             "size": 96,
             "gguf_version": 3,
+            "chat_templates": [],
             "findings": [
               {
                 "rule_id": "HU004",
@@ -197,6 +201,7 @@
             "path": "merged-weights.gguf",
             "size": 448,
             "gguf_version": 3,
+            "chat_templates": [],
             "findings": [
               {
                 "rule_id": "HU014",

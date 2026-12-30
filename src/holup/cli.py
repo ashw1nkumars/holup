@@ -13,21 +13,25 @@ from holup.ggml_types import GGML_TYPES
 from holup.gguf import Limits
 from holup.guard import Execute, execute_command, run_guard
 from holup.ignore import IgnoreRules
+from holup.knownbad import KnownBad
 from holup.ollama import sha256_file
 from holup.pipeline import (
     Item,
     ScanSettings,
     expand,
     fails,
+    identify_templates,
     parse_upstream,
     policy_source,
     report_failure,
     report_note,
     resolve_ignore,
+    resolve_known_bad,
     resolve_policy,
     run_scan,
     scan_error,
     scan_item,
+    source_repo,
 )
 from holup.pipeline import display as item_display
 from holup.policy import (
@@ -41,7 +45,7 @@ from holup.policy import (
     load_policy,
 )
 from holup.progress import Meter
-from holup.provenance import ProvenanceReport
+from holup.provenance import ProvenanceReport, identity_text
 from holup.remote import (
     HfTarget,
     HubListing,
@@ -189,6 +193,23 @@ def _add_check_flags(parser: argparse.ArgumentParser) -> None:
         help="compare chat templates with the upstream model's (needs network; see `provenance`)",
     )
     _add_upstream_flag(parser)
+    parser.add_argument(
+        "--no-fingerprints",
+        action="store_true",
+        help="skip the offline comparison of chat templates with the official ones",
+    )
+    parser.add_argument(
+        "--known-bad",
+        metavar="FILE",
+        help="a list of known-bad SHA-256 values of files, chat templates and unclaimed byte "
+        "regions (rules HU801 to HU803; see the README); overrides the policy's known-bad",
+    )
+    parser.add_argument(
+        "--hash-files",
+        action="store_true",
+        help="with --known-bad, also hash local files in full to check whole-file entries "
+        "(slow for large models; Hugging Face files use the Hub's hash instead)",
+    )
     parser.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
     parser.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
     parser.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
@@ -259,6 +280,12 @@ def build_parser() -> argparse.ArgumentParser:
         "targets", nargs="+", metavar="TARGET", help="a GGUF file, URL or hf:// target"
     )
     _add_upstream_flag(prov)
+    prov.add_argument(
+        "--online",
+        action="store_true",
+        help="fetch the upstream model's templates (model card and metadata) instead of using "
+        "the offline fingerprint database",
+    )
     prov.add_argument("--format", choices=("text", "json"), default="text")
     prov.add_argument(
         "--diff", action="store_true", help="show the unified diff of changed templates"
@@ -353,6 +380,8 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
     )
     if types:
         print("tensor types: " + ", ".join(f"{n} x {name}" for name, n in types.most_common()))
+    for identity in result.identities:
+        print(f"template: {identity_text(identity)}")
     print(f"findings: {len(result.findings)}")
     for finding in sorted(result.findings, key=lambda f: -f.severity):
         print(_finding_line(finding))
@@ -386,6 +415,7 @@ def _scan_settings(
     ignore: IgnoreRules | None,
     options: RemoteOptions,
     on_hash: Callable[[StoreItem], None] | None = None,
+    known_bad: KnownBad | None = None,
 ) -> ScanSettings:
     return ScanSettings(
         options=options,
@@ -395,6 +425,9 @@ def _scan_settings(
         fail_on=args.fail_on,
         online=args.online,
         upstream=args.upstream,
+        fingerprints=not args.no_fingerprints,
+        known_bad=known_bad,
+        hash_files=args.hash_files,
         by_magic=args.by_magic,
         verify_blobs=args.verify_blobs,
         on_hash=on_hash,
@@ -409,6 +442,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             Severity.parse(args.fail_on)
         ignore = resolve_ignore(args.ignore_file)
         policy = _load_policy(args)
+        known = resolve_known_bad(args.known_bad, policy)
     except (ValueError, OSError) as exc:
         print(f"holup: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -434,7 +468,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             size = human_size(item.size)
             print(f"holup: hashing {printable(item.display, 200)} ({size})", file=sys.stderr)
 
-    settings = _scan_settings(args, policy, ignore, options, on_hash)
+    settings = _scan_settings(args, policy, ignore, options, on_hash, known)
     outcome = run_scan(targets, settings, report_failure)
     report = render(outcome.results, args.format)
     if args.output:
@@ -472,6 +506,7 @@ def _scan_all(
         except OSError as exc:
             fail(scan_error(item, exc))
             continue
+        identify_templates(result, source_repo(item))
         if policy is not None:
             apply_policy(policy, result, policy_source(item))
         results.append(result)
@@ -525,7 +560,7 @@ def _print_templates(result: ScanResult, show: bool) -> None:
 
 
 def _cmd_provenance(args: argparse.Namespace) -> int:
-    from holup.provenance import check_provenance, render_json, render_text
+    from holup.provenance import check_offline, check_provenance, render_json, render_text
 
     options = _remote_options(args)
     if options is None:
@@ -542,9 +577,13 @@ def _cmd_provenance(args: argparse.Namespace) -> int:
         try:
             result = scan_item(item, Limits(), None, options)
             repo = item.repo if isinstance(item, RemoteFile) else None
-            report = check_provenance(
-                result.gguf, options, path=result.path, explicit=args.upstream, repo=repo
-            )
+            if args.online or args.upstream is not None:
+                report = check_provenance(
+                    result.gguf, options, path=result.path, explicit=args.upstream, repo=repo
+                )
+            else:
+                source = f"{repo.org}/{repo.repo}" if repo is not None else None
+                report = check_offline(result.gguf, path=result.path, source_repo=source)
         except OSError as exc:
             fail(scan_error(item, exc))
             continue
@@ -921,6 +960,7 @@ def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
             Severity.parse(args.fail_on)
         ignore = resolve_ignore(args.ignore_file)
         policy = _load_policy(args)
+        known = resolve_known_bad(args.known_bad, policy)
     except (ValueError, OSError) as exc:
         print(f"holup: {exc}", file=sys.stderr)
         return EXIT_USAGE
@@ -931,7 +971,7 @@ def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
         return EXIT_USAGE
     return run_guard(
         command,
-        _scan_settings(args, policy, ignore, options),
+        _scan_settings(args, policy, ignore, options, None, known),
         explicit=args.target,
         discovering=not args.no_discover,
         allow_no_model=args.allow_no_model,

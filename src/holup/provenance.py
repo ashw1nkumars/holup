@@ -11,11 +11,13 @@ import json
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import SplitResult, quote, unquote, urlsplit
 
 from holup import __version__
+from holup import fingerprints as fp
 from holup.findings import Finding
+from holup.fingerprints import Database, Entry, Identity, identify, identity_dict, load_database
 from holup.gguf import GGUFFile
 from holup.remote import (
     HfTarget,
@@ -507,6 +509,8 @@ class ProvenanceReport:
     comparisons: list[UpstreamComparison] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     upstreams: list[Upstream] = field(default_factory=list)  # every upstream that was named
+    identities: list["Identity"] = field(default_factory=list)  # offline fingerprint matches
+    offline: bool = False  # compared against the fingerprint database, not the network
 
     def outcome(self, name: str) -> str:
         """For one GGUF template: identical, equivalent, different or only-gguf (or "")."""
@@ -527,6 +531,8 @@ class ProvenanceReport:
         if not self.ours or not any(c.fetched.status == OK for c in self.comparisons):
             return NOTHING
         outcomes = [self.outcome(t.name) for t in self.ours]
+        if self.offline:  # templates the database cannot place are not a difference
+            outcomes = [o for o in outcomes if o]
         return MATCH if all(o in MATCHING for o in outcomes) else DIFFERS_STATUS
 
     @property
@@ -554,7 +560,7 @@ def _pair(upstream: UpstreamTemplates, ours: list[OurTemplate]) -> list[PairResu
     return pairs
 
 
-def _our_templates(gguf: GGUFFile) -> list[OurTemplate]:
+def our_templates(gguf: GGUFFile) -> list[OurTemplate]:
     return [
         OurTemplate(key, key[len(TEMPLATE_KEY) :].lstrip("."), source, offset)
         for key, source, offset in extract_templates(gguf)
@@ -571,7 +577,7 @@ def check_provenance(
 ) -> ProvenanceReport:
     """Compare the GGUF's chat templates with those of its upstream repositories (network)."""
     report = ProvenanceReport(path or gguf.path or "")
-    report.ours = _our_templates(gguf)
+    report.ours = our_templates(gguf)
     upstreams, report.notes = find_upstreams(gguf, options, explicit=explicit, repo=repo)
     report.upstreams = upstreams
     if not report.ours:
@@ -585,7 +591,76 @@ def check_provenance(
 
 
 # ---------------------------------------------------------------------------------------------
+# Offline: the same comparison against the shipped fingerprint database.
+
+DATABASE = "database"
+
+
+def _database_upstream(entry: Entry) -> Upstream:
+    org, repo = entry.repo.split("/", 1)
+    return Upstream(HfTarget(org, repo, entry.revision, True, None), DATABASE)
+
+
+def _family_literals(db: Database, family: str, skip: str) -> set[str]:
+    """Literal text of every database template of `family` except the one with hash `skip`."""
+    pool: set[str] = set()
+    for sha in {e.sha256 for e in db.family_entries(family) if e.sha256 != skip}:
+        pool.update(template_literals(db.texts[sha]) or ())
+    return pool
+
+
+def _without_family_text(cmp: TemplateComparison, pool: set[str]) -> TemplateComparison:
+    """Added text that another official template of the family also contains is not new."""
+    kept = tuple(t for t in cmp.added if t not in pool)
+    return replace(cmp, added=kept) if len(kept) != len(cmp.added) else cmp
+
+
+def check_offline(
+    gguf: GGUFFile, *, path: str = "", db: Database | None = None, source_repo: str | None = None
+) -> ProvenanceReport:
+    """Compare the GGUF's chat templates with the official ones in the fingerprint database.
+
+    Only confident matches are compared (see `holup.fingerprints.identify_template`). A template
+    the database cannot place is listed in `identities` and produces no finding.
+    """
+    report = ProvenanceReport(path or gguf.path or "", offline=True)
+    report.ours = our_templates(gguf)
+    if not report.ours:
+        return report
+    db = db or load_database()
+    report.identities = identify(gguf, db, source_repo)
+    for template, identity in zip(report.ours, report.identities, strict=True):
+        best = identity.best
+        if best is None or not identity.confident:
+            continue
+        upstream = _database_upstream(best)
+        theirs = {
+            e.name: db.text(e) for e in db.repo_entries(best.repo) if e.revision == best.revision
+        }
+        fetched = UpstreamTemplates(upstream, OK, origin="fingerprint database", templates=theirs)
+        pairs = [p for p in _pair(fetched, [template]) if p.status != ONLY_UPSTREAM]
+        if not identity.matched:
+            pool = _family_literals(db, best.family, best.sha256)
+            pairs = [
+                PairResult(p.name, p.status, _without_family_text(p.comparison, pool))
+                if p.comparison is not None
+                else p
+                for p in pairs
+            ]
+        report.upstreams.append(upstream)
+        report.comparisons.append(UpstreamComparison(fetched, pairs))
+    return report
+
+
+# ---------------------------------------------------------------------------------------------
 # Rules.
+
+
+def _ref_text(upstream: Upstream) -> str:
+    if upstream.source != DATABASE:
+        return upstream.ref
+    t = upstream.target
+    return f"hf://{t.org}/{t.repo} at {t.revision[:8]} (offline database)"
 
 
 def provenance_findings(report: ProvenanceReport) -> list[Finding]:
@@ -601,7 +676,7 @@ def provenance_findings(report: ProvenanceReport) -> list[Finding]:
         ]
         if not results or any(cmp.matches for _, cmp, _ in results):
             continue
-        refs = ", ".join(u.ref for u, _, _ in results)
+        refs = ", ".join(_ref_text(u) for u, _, _ in results)
         if all(status == ONLY_GGUF for _, _, status in results):
             what = f"template {label(template.name)} does not exist in upstream {refs}"
         else:
@@ -625,6 +700,7 @@ SOURCE_TEXT = {
     "explicit": "from --upstream",
     "metadata": "from the GGUF metadata",
     "card": "from the model card",
+    DATABASE: "from the offline fingerprint database",
 }
 MAX_LITERALS_TEXT = 8
 MAX_LITERALS_JSON = 100
@@ -680,11 +756,15 @@ def pair_text(pair: PairResult, show_diff: bool) -> list[str]:
 def _upstream_text(comp: UpstreamComparison, show_diff: bool) -> list[str]:
     fetched = comp.fetched
     source = SOURCE_TEXT[fetched.upstream.source]
-    lines = [f"upstream {printable(fetched.upstream.ref, 200)} ({source})"]
+    ref = fetched.upstream.ref
+    if fetched.upstream.source == DATABASE:
+        ref = _ref_text(fetched.upstream).replace(" (offline database)", "")
+    lines = [f"upstream {printable(ref, 200)} ({source})"]
     if fetched.status != OK:
         lines.append(f"  {fetched.status}: {fetched.detail}")
         return lines
-    lines[0] += f", template from {fetched.origin}"
+    if fetched.upstream.source != DATABASE:
+        lines[0] += f", template from {fetched.origin}"
     for pair in comp.pairs:
         lines += pair_text(pair, show_diff)
     lines += [f"  note: {printable(n, 160)}" for n in fetched.notes]
@@ -698,6 +778,24 @@ RESULT_TEXT = {
 }
 
 
+def identity_text(identity: Identity) -> str:
+    """One line: what the fingerprint database says about a template."""
+    name = printable(label(identity.name), 60)
+    best = identity.best
+    if identity.status == fp.EXACT and best is not None:
+        more = len({e.repo for e in identity.matches}) - 1
+        extra = f" and {more} other repositories" if more > 0 else ""
+        return f"{name}: identical to the official {best.family} template of {best.repo}{extra}"
+    if identity.status == fp.EQUIVALENT and best is not None:
+        return f"{name}: the official {best.family} template of {best.repo}, layout changes only"
+    if best is None:
+        return f"{name}: no official template of this name in the database"
+    near = f"{best.repo} ({best.family}), similarity {identity.similarity:.2f}"
+    if identity.confident:
+        return f"{name}: a modified copy of the official template of {near}"
+    return f"{name}: not an official template; closest is {near}, but no base model names it"
+
+
 def render_text(reports: list[ProvenanceReport], show_diff: bool = False) -> str:
     out: list[str] = []
     for number, report in enumerate(reports):
@@ -707,10 +805,14 @@ def render_text(reports: list[ProvenanceReport], show_diff: bool = False) -> str
         if not report.ours:
             out.append("  no chat template in this file")
         out += [f"  note: {printable(n, 160)}" for n in report.notes]
-        if report.ours and not report.comparisons:
+        out += [f"  {identity_text(i)}" for i in report.identities]
+        if report.ours and not report.comparisons and not report.offline:
             out.append("  no upstream found (no base model metadata or card, no --upstream)")
         for comp in report.comparisons:
             out += ["  " + line for line in _upstream_text(comp, show_diff)]
+        if report.offline and report.status == NOTHING and report.ours:
+            out.append("  (offline: no official template matched with confidence; --online asks")
+            out.append("  the model's upstream repository instead)")
         out.append(f"result: {RESULT_TEXT[report.status]}")
     return "\n".join(out) + "\n"
 
@@ -765,6 +867,8 @@ def render_json(reports: list[ProvenanceReport], show_diff: bool = False) -> str
             "result": r.status,
             "templates": [label(t.name) for t in r.ours],
             "notes": r.notes,
+            "mode": "offline" if r.offline else "online",
+            "identities": [identity_dict(i) for i in r.identities],
             "upstreams": [_upstream_dict(c, show_diff) for c in r.comparisons],
             "findings": [
                 {"rule_id": f.rule_id, "severity": f.severity.label, "message": f.message}

@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from holup.findings import Finding, Severity
+from holup.fingerprints import Identity
 from holup.gguf import ByteCapReached, GGUFFile, Limits, parse_bytes, parse_path, parse_source
 from holup.ignore import IgnoreRules
 from holup.remote import HttpSource, RemoteFile, RemoteOptions
@@ -20,6 +21,8 @@ class ScanResult:
     suppressed: int = 0
     fetched: int | None = None  # bytes read over the network, for remote scans
     header_sha256: str | None = None  # bytes before the tensor data, when asked for and known
+    file_sha256: str | None = None  # SHA-256 of the whole file, when it was hashed or published
+    identities: list[Identity] = field(default_factory=list)  # chat templates vs the database
 
     @property
     def worst(self) -> Severity | None:

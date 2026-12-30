@@ -14,12 +14,14 @@ from holup.engine import ScanResult
 from holup.findings import Severity
 from holup.gguf import Limits
 from holup.ignore import IgnoreRules
+from holup.knownbad import KnownBad
 from holup.pipeline import (
     Outcome,
     ScanSettings,
     fails,
     parse_upstream,
     resolve_ignore,
+    resolve_known_bad,
     resolve_policy,
     run_scan,
 )
@@ -151,6 +153,9 @@ def check(
     online: bool = False,
     ignore_file: str | Path | IgnoreRules | None = None,
     upstream: str | None = None,
+    fingerprints: bool = True,
+    known_bad: KnownBad | str | Path | None = None,
+    hash_files: bool = False,
     by_magic: bool = False,
     verify_blobs: bool = False,
     max_remote_bytes: int | None = None,
@@ -168,13 +173,18 @@ def check(
     `policy`: None finds `holup.toml` (or `[tool.holup]`) in the working directory, False uses
     none, a path loads that file, a parsed `Policy` is used as given. `fail_on` is a severity or
     "none" and wins over the policy's. `ignore_file` defaults to `.holupignore` if present.
-    `online` compares chat templates with the upstream model's (needs network).
+    `online` compares chat templates with the upstream model's (needs network). Without it,
+    templates are still compared with the official ones in the offline fingerprint database
+    unless `fingerprints` is False. `known_bad` is a list (a path or a loaded `KnownBad`) of
+    SHA-256 values to flag, see `holup.knownbad`; `hash_files` also hashes local files in full
+    to check its whole-file entries. A bad list raises ValueError.
 
     Raises ValueError for unusable options (no targets, an unknown severity, a bad policy or
     ignore file, a bad `HF_ENDPOINT`) and OSError for an ignore file that cannot be read.
     """
     if not targets:
         raise ValueError("give at least one target")
+    policy = resolve_policy(policy)
     settings = ScanSettings(
         options=RemoteOptions.from_env(max_remote_bytes, timeout),
         limits=Limits(
@@ -189,10 +199,13 @@ def check(
             }
         ),
         ignore=resolve_ignore(ignore_file),
-        policy=resolve_policy(policy),
+        policy=policy,
         fail_on=fail_on,
         online=online,
         upstream=parse_upstream(upstream) if upstream else None,
+        fingerprints=fingerprints,
+        known_bad=resolve_known_bad(known_bad, policy),
+        hash_files=hash_files,
         by_magic=by_magic,
         verify_blobs=verify_blobs,
     )
@@ -207,6 +220,9 @@ def require_clean(
     online: bool = False,
     ignore_file: str | Path | IgnoreRules | None = None,
     upstream: str | None = None,
+    fingerprints: bool = True,
+    known_bad: KnownBad | str | Path | None = None,
+    hash_files: bool = False,
     by_magic: bool = False,
     verify_blobs: bool = False,
     max_remote_bytes: int | None = None,
@@ -223,6 +239,9 @@ def require_clean(
         online=online,
         ignore_file=ignore_file,
         upstream=upstream,
+        fingerprints=fingerprints,
+        known_bad=resolve_known_bad(known_bad, policy),
+        hash_files=hash_files,
         by_magic=by_magic,
         verify_blobs=verify_blobs,
         max_remote_bytes=max_remote_bytes,
