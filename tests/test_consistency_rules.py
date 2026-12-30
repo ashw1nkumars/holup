@@ -54,6 +54,32 @@ def test_missing_block_index() -> None:
     assert found == ["HU306"]
 
 
+def test_nextn_layers_may_be_absent_from_a_main_model() -> None:
+    meta = [("llama.block_count", u32(5)), ("llama.nextn_predict_layers", u32(1))]
+    assert ids(meta, blocks(0, 1, 2, 3)) == []
+    assert ids(meta, blocks(0, 1, 2, 3, 4)) == []
+    assert ids(meta, blocks(0, 1, 3)) == ["HU306"]  # a hole in the main stack is still one
+    two = [("llama.block_count", u32(5)), ("llama.nextn_predict_layers", u32(2))]
+    assert ids(two, blocks(0, 1, 2)) == []
+    assert ids(two, blocks(0, 2)) == ["HU306"]
+
+
+def test_file_with_only_nextn_blocks_is_not_missing_the_rest() -> None:
+    meta = [("llama.block_count", u32(5)), ("llama.nextn_predict_layers", u32(1))]
+    assert ids(meta, blocks(4)) == []
+    two = [("llama.block_count", u32(5)), ("llama.nextn_predict_layers", u32(2))]
+    assert ids(two, blocks(3, 4)) == []
+    assert ids(two, blocks(4)) == []
+    # Without the key, or with a block outside the last N, it is a gap as before.
+    assert ids([("llama.block_count", u32(5))], blocks(4)) == ["HU306"]
+    assert ids(meta, blocks(3)) == ["HU306"]
+
+
+def test_nextn_does_not_widen_the_block_limit() -> None:
+    meta = [("llama.block_count", u32(5)), ("llama.nextn_predict_layers", u32(1))]
+    assert ids(meta, blocks(0, 1, 2, 3, 4, 5)) == ["HU301"]
+
+
 def test_missing_block_skips_other_layouts_and_partial_tables() -> None:
     meta = [("llama.block_count", u32(4))]
     assert ids(meta, blocks(0, 1, 2, 3)) == []
