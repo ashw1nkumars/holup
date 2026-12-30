@@ -8,7 +8,9 @@ from pathlib import Path
 import pytest
 
 import holup
-from gguf_writer import valid_model
+import payloads
+from gguf_writer import Tensor, s, valid_model
+from gguf_writer import build as gguf_build
 from holup.engine import scan_bytes
 from holup.report import render_json
 
@@ -66,6 +68,10 @@ def scan_in_rounds(data: bytes, name: str) -> dict:
     have = 64
     while True:
         out = json.loads(glue.scan(data[:have], len(data), name))
+        if "tail" in out:
+            starts = [a for a, _ in out["tail"]]
+            chunks = [data[a:b] for a, b in out["tail"]]
+            return json.loads(glue.scan(data[:have], len(data), name, starts, chunks))
         if "more" not in out:
             return out
         assert out["more"] > have
@@ -84,3 +90,25 @@ def test_glue_matches_the_reports_the_cli_writes() -> None:
 def test_glue_asks_for_more_bytes_on_a_short_prefix() -> None:
     data = valid_model()
     assert "more" in json.loads(glue.scan(data[:20], len(data), "m.gguf"))
+
+
+@pytest.mark.parametrize(
+    "tail", [bytes(100), payloads.pe(), payloads.random_bytes(9000)], ids=["zeros", "pe", "random"]
+)
+def test_glue_inspects_the_tail_like_the_cli(tail: bytes) -> None:
+    data = gguf_build(
+        [("general.architecture", s("llama"))], [Tensor("w", (32, 4), 0)], trailing=tail
+    )
+    out = scan_in_rounds(data, "m.gguf")
+    assert out["report"] == json.loads(render_json([scan_bytes(data, "m.gguf")]))
+
+
+def test_glue_asks_for_the_tail_and_reports_a_missing_one() -> None:
+    data = gguf_build(
+        [("general.architecture", s("llama"))], [Tensor("w", (32, 4), 0)], trailing=payloads.pe()
+    )
+    asked = json.loads(glue.scan(data, len(data), "m.gguf"))
+    assert asked["tail"] and asked["tail"][0][1] == len(data)
+    out = json.loads(glue.scan(data, len(data), "m.gguf", [], []))
+    ids = [f["rule_id"] for f in out["report"]["files"][0]["findings"]]
+    assert "HU706" in ids and "HU701" not in ids

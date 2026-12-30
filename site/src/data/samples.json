@@ -212,7 +212,7 @@
                 "category": "structure",
                 "message": "64 bytes follow the last tensor",
                 "location": null,
-                "offset": null
+                "offset": 384
               }
             ],
             "suppressed": 0
