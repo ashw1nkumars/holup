@@ -79,6 +79,15 @@ def _env(name: str) -> Path | None:
     return Path(value).expanduser() if value else None
 
 
+def _llamacpp_default(home: Path) -> Path:
+    """llama.cpp's own default: LOCALAPPDATA on Windows, Library/Caches on macOS, XDG elsewhere."""
+    if sys.platform == "win32":
+        return (_env("LOCALAPPDATA") or home / "AppData" / "Local") / "llama.cpp"
+    if sys.platform == "darwin":
+        return home / "Library" / "Caches" / "llama.cpp"
+    return (_env("XDG_CACHE_HOME") or home / ".cache") / "llama.cpp"
+
+
 def _lmstudio_downloads(home: Path) -> Path | None:
     """The models folder from LM Studio's settings.json, if it names one."""
     try:
@@ -118,12 +127,7 @@ def store_roots(store: str) -> list[Path]:
         hub, hf_home = _env("HF_HUB_CACHE"), _env("HF_HOME")
         return [hub or (hf_home / "hub" if hf_home else home / ".cache" / "huggingface" / "hub")]
     if store == LLAMACPP:
-        default = (
-            home / "Library" / "Caches" / "llama.cpp"
-            if sys.platform == "darwin"
-            else home / ".cache" / "llama.cpp"
-        )
-        return [_env("LLAMA_CACHE") or default]
+        return [_env("LLAMA_CACHE") or _llamacpp_default(home)]
     raise ValueError(f"unknown store {store!r}")
 
 
@@ -268,6 +272,16 @@ def _main_revision(repo_dir: Path) -> str | None:
     return text if _HEX_REVISION.fullmatch(text) else None
 
 
+def _readlink(path: Path) -> str:
+    """os.readlink, minus the extended-length prefix Windows puts on an absolute target."""
+    target = os.readlink(path)
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target[8:]
+    if target.startswith("\\\\?\\"):
+        return target[4:]
+    return target
+
+
 def _follow(path: Path, real_root: Path) -> tuple[Path, str | None]:
     """Resolve a snapshot file through its link chain, which must stay inside the cache root.
 
@@ -278,7 +292,8 @@ def _follow(path: Path, real_root: Path) -> tuple[Path, str | None]:
     for _ in range(_HOPS):
         if not current.is_symlink():
             break
-        target = Path(os.path.normpath(current.parent.resolve() / os.readlink(current)))
+        target = Path(os.path.normpath(current.parent.resolve() / _readlink(current)))
+        target = target.parent.resolve() / target.name  # 8.3 names and links in the folders above
         if not target.is_relative_to(real_root):
             raise ValueError("outside")
         if first is None:

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 
 import pytest
 
@@ -366,7 +367,8 @@ def test_carve_writes_inert_files_and_a_manifest(tmp_path) -> None:
     for entry in out.iterdir():
         assert not entry.stat().st_mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         assert entry.name == "manifest.json" or entry.suffix == ".bin"
-        assert not entry.stat().st_mode & 0o077
+        if sys.platform != "win32":  # Windows reports 0o666 whatever was asked
+            assert not entry.stat().st_mode & 0o077
 
 
 def test_carve_refuses_to_overwrite(tmp_path) -> None:
@@ -414,6 +416,7 @@ def test_carve_command_usage_errors(tmp_path, capsys) -> None:
     capsys.readouterr()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX permission bits or umask")
 def test_carve_never_sets_execute_bits_even_with_a_permissive_umask(tmp_path) -> None:
     previous = os.umask(0)
     try:

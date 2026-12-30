@@ -74,7 +74,7 @@ def local_files(raw: str, expand_dirs: bool, by_magic: bool = False) -> Iterator
 
 def display(item: Item) -> str:
     if isinstance(item, Path):
-        return str(item)
+        return item.as_posix()  # one form in every report, whatever the OS
     return item.display
 
 

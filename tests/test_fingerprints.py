@@ -298,5 +298,5 @@ def test_the_browser_scan_reports_what_the_cli_reports(db, work, capsys) -> None
     data = model(ADDED, BASED)
     path = write(work, data)
     _, out = run(capsys, "scan", "--no-policy", "--format", "json", path)
-    browser = json.loads(module.scan(data, len(data), path))["report"]
+    browser = json.loads(module.scan(data, len(data), Path(path).as_posix()))["report"]
     assert browser == json.loads(out)

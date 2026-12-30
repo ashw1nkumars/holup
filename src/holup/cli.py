@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import json
 import sys
 from collections import Counter
@@ -1263,7 +1264,17 @@ def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
     )
 
 
+def _safe_streams() -> None:
+    """A legacy console (cp1252) cannot encode every character in a report: never crash on one."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(errors="backslashreplace")
+
+
 def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -> int:
+    _safe_streams()
     parser = build_parser()
     words = list(sys.argv[1:] if argv is None else argv)
     command = None

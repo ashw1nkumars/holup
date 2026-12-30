@@ -18,6 +18,7 @@ def no_hf_environment(monkeypatch: pytest.MonkeyPatch, tmp_path_factory) -> None
         monkeypatch.delenv(name, raising=False)
     home = tmp_path_factory.mktemp("home")  # never the real home, so no real token file
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.setenv("HF_HOME", str(home / "hf"))
 
 

@@ -137,9 +137,11 @@ def scan_path(
     if end is not None:
         header = _file_header_digest(path, end) or None
     if ignore is None:
-        return ScanResult(str(path), gguf, findings, header_sha256=header)
+        return ScanResult(Path(path).as_posix(), gguf, findings, header_sha256=header)
     kept = [f for f in findings if not ignore.suppresses(f, path)]
-    return ScanResult(str(path), gguf, kept, len(findings) - len(kept), header_sha256=header)
+    return ScanResult(
+        Path(path).as_posix(), gguf, kept, len(findings) - len(kept), header_sha256=header
+    )
 
 
 def scan_remote(

@@ -1,5 +1,6 @@
 import hashlib
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,9 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     fake = tmp_path / "home"
     fake.mkdir()
     monkeypatch.setenv("HOME", str(fake))
+    monkeypatch.setenv("USERPROFILE", str(fake))
+    monkeypatch.setenv("LOCALAPPDATA", str(fake / "AppData" / "Local"))
+    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
     for name in ("OLLAMA_MODELS", "HF_HUB_CACHE", "HF_HOME", "LLAMA_CACHE"):
         monkeypatch.delenv(name, raising=False)
     return fake
@@ -129,6 +133,9 @@ def test_a_directory_is_expanded_to_its_gguf_files(tmp_path, capsys) -> None:
     assert code == EXIT_OK and doc["summary"]["files"] == 1
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows file names cannot contain control characters"
+)
 def test_hostile_names_are_escaped_in_text(tmp_path, capsys) -> None:
     path = write(tmp_path, "m\x1b[2Jevil.gguf", DATA)
     code, out, err = run(capsys, "verify", path, "--sha256", "0" * 64)
