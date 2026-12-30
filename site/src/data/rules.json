@@ -481,5 +481,12 @@
     "category": "policy",
     "title": "Required metadata is missing",
     "rationale": "The policy requires `general.base_model.*` metadata, which says what the model was made from, and the file has none."
+  },
+  {
+    "id": "HU609",
+    "severity": "medium",
+    "category": "policy",
+    "title": "A suppression has expired",
+    "rationale": "A `[[suppress]]` entry in the policy file has passed its `expires` date. It no longer hides anything, so the findings it covered are reported again, and this finding says which entry lapsed. Fix the findings, or renew the entry with a new date and a fresh reason."
   }
 ]

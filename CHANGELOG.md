@@ -20,6 +20,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `holup carve FILE --output DIR` writes each identified region as an inert `.bin` file (owner
   read/write only) with a JSON manifest of offsets, lengths, SHA-256 and identification.
 - `HU016` findings now carry the offset of the unclaimed region.
+- Baselines. `holup baseline create TARGET... [--output FILE]` records the current findings in a
+  sorted, diff-friendly JSON file with a stable fingerprint per finding (rule, file identity and
+  the finding's location or message; never byte offsets or severities). `holup scan --baseline
+  FILE` reports only new findings, counts baselined ones, lists fixed ones and applies
+  `--fail-on` to new findings only. `holup baseline update [--prune]` and `scan --update-baseline`
+  rewrite the file. SARIF results carry `baselineState` (`new`, `unchanged`, `absent`). Also
+  available as `--baseline` on `holup guard`, `holup.check(..., baseline=...)` and the
+  `baseline` input of the GitHub Action.
+- Annotated suppressions. `[[suppress]]` entries in `holup.toml` (or `[[tool.holup.suppress]]`)
+  with `rule` (id or glob), `path`, a required `reason`, `owner` and an `expires` date. A missing
+  reason is a configuration error (exit 2). An expired entry stops suppressing and raises
+  `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
+  marked with `suppressions` in SARIF. `.holupignore` is unchanged.
 
 ### Fixed
 

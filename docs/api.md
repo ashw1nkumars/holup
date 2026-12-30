@@ -29,6 +29,7 @@ thresholds behave the same. Nothing is printed.
 | `online` | Compare chat templates with the upstream model's, as `scan --online` does. Needs network. |
 | `upstream` | `"hf://ORG/REPO[@REV]"`, to compare against that repository instead. |
 | `ignore_file` | Path (or parsed rules). Default: `.holupignore` if present. |
+| `baseline` | Path to a file from `holup baseline create` (or a `holup.Baseline` from `holup.load_baseline(path)`). Baselined findings leave `findings`, only new ones can fail the report. A bad file raises `holup.BaselineError`. |
 | `by_magic`, `verify_blobs` | As the CLI flags of the same names. |
 | `max_remote_bytes`, `timeout`, `max_tail_bytes` | Limits for remote targets. `max_tail_bytes` caps the bytes fetched per file to inspect what no tensor claims (default 2 MiB, 0 turns it off). |
 | `max_string_bytes`, `max_array_length`, `max_array_depth` | Reader limits. |
@@ -36,7 +37,7 @@ thresholds behave the same. Nothing is printed.
 It raises `ValueError` for options it cannot use (no targets, an unknown severity, a policy that
 fails validation, which is `holup.PolicyError`) and `OSError` for an ignore file it cannot read.
 A target that cannot be read or fetched is not an exception: it is an entry in `Report.errors`
-and makes `Report.ok` false, because a check that did not run is not a pass.
+and makes `Report.ok` false, because a check that did not run is not a pass. `FileResult.suppressions` lists the findings hidden by `[[suppress]]` entries in the policy file, each a `SuppressedFinding(finding, reason, owner, expires)`.
 
 ## `Report`
 
@@ -44,7 +45,8 @@ and makes `Report.ok` false, because a check that did not run is not a pass.
 | --- | --- |
 | `ok` | No finding at or above the effective threshold, and no errors. |
 | `findings` | Every finding, as `ReportFinding(file, rule_id, severity, category, message, location, offset)`. `severity` is a `holup.Severity` (ordered, with `.label`). |
-| `files` | One `FileResult(path, findings, suppressed, size, error, failed)` per scanned target, plus one with `error` set for each target that could not be scanned. |
+| `files` | One `FileResult(path, findings, suppressed, baselined, suppressions, fixed, size, error, failed)` per scanned target, plus one with `error` set for each target that could not be scanned. |
+| `baselined`, `fixed` | With a baseline: how many findings it absorbed, and the baseline entries (`BaselineEntry`) whose findings are gone from the files scanned. |
 | `blocked` | The files that have a finding at or above their threshold. |
 | `worst` | The highest severity among the findings, or `None`. |
 | `errors` | A message per target that could not be scanned. |

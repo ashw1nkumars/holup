@@ -3,6 +3,7 @@ import mmap
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from holup.findings import Finding, Severity
 from holup.gguf import (
@@ -19,6 +20,10 @@ from holup.remote import HttpSource, RemoteFile, RemoteOptions
 from holup.rules import CHECKS
 from holup.rules.payload import PayloadResult, inspect_payload
 
+if TYPE_CHECKING:
+    from holup.baseline import BaselineEntry
+    from holup.suppress import SuppressedFinding
+
 MAX_PER_RULE = 20
 
 
@@ -31,6 +36,10 @@ class ScanResult:
     fetched: int | None = None  # bytes read over the network, for remote scans
     tail_fetched: int | None = None  # of `fetched`, the bytes read to inspect unclaimed regions
     header_sha256: str | None = None  # bytes before the tensor data, when asked for and known
+    suppressions: "list[SuppressedFinding]" = field(default_factory=list)  # hidden by [[suppress]]
+    baseline_applied: bool = False
+    baselined: list[Finding] = field(default_factory=list)  # known findings; `findings` is new
+    fixed: "list[BaselineEntry]" = field(default_factory=list)  # in the baseline, gone now
 
     @property
     def worst(self) -> Severity | None:
