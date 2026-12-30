@@ -71,6 +71,10 @@ def test_calls_outside_the_allow_list() -> None:
     assert "HU105" in ids("{{ messages }}{{ '{0.__class__}'.format(x) }}")
     assert "HU105" in ids("{{ messages }}{{ getenv('HOME') }}")
     assert "HU105" not in ids("{{ messages }}{{ range(3) }}{{ x.strip() }}")
+    # Formatting a message timestamp is allowed; the function form stays as it was.
+    assert "HU105" not in ids("{{ messages }}{{ ts.strftime('%Y-%m-%d') }}{{ strftime_now('%Y') }}")
+    assert "HU105" in ids("{{ messages }}{{ strftime('%Y') }}")
+    assert "HU105" in ids("{{ messages }}{{ ts.strptime('1', '%Y') }}")
 
 
 def test_large_constant_loops() -> None:

@@ -145,7 +145,7 @@ ALLOWED_METHODS = frozenset(
     {"strip", "lstrip", "rstrip", "split", "rsplit", "splitlines", "join", "items", "keys"}
     | {"values", "get", "append", "extend", "pop", "update", "startswith", "endswith", "lower"}
     | {"upper", "title", "capitalize", "replace", "find", "rfind", "index", "count", "isdigit"}
-    | {"removeprefix", "removesuffix"}
+    | {"removeprefix", "removesuffix", "strftime"}
 )
 
 _URL_RE = re.compile(r"(?i)\b(?:https?|ftp|wss?)://[^\s'\"<>)\\]+")
