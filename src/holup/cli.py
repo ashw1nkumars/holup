@@ -3,9 +3,19 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Callable, Sequence
+from datetime import date
 from pathlib import Path
 
 from holup import __version__
+from holup.baseline import (
+    DEFAULT_FILE,
+    Baseline,
+    entries_from,
+    load_baseline,
+    updated_entries,
+    without_fixed,
+    write_baseline,
+)
 from holup.docs import rules_markdown
 from holup.engine import ScanResult
 from holup.findings import Finding, Severity
@@ -167,20 +177,28 @@ def _add_policy_flags(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--no-policy", action="store_true", help="ignore any policy file")
 
 
-def _add_check_flags(parser: argparse.ArgumentParser) -> None:
-    """The options `scan` and `guard` share: how a target is scanned and judged."""
+def _add_check_flags(parser: argparse.ArgumentParser, judging: bool = True) -> None:
+    """The options `scan` and `guard` share: how a target is scanned and judged. `judging` is
+    False for the baseline commands, which record findings and do not pass or fail them."""
     _add_by_magic_flag(parser)
     parser.add_argument(
         "--verify-blobs",
         action="store_true",
         help="hash Ollama GGUF blobs and compare them with their digests (slow for large models)",
     )
-    parser.add_argument(
-        "--fail-on",
-        metavar="SEVERITY",
-        help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
-        "high, critical or none; overrides the policy's fail-on",
-    )
+    if judging:
+        parser.add_argument(
+            "--fail-on",
+            metavar="SEVERITY",
+            help="exit 1 when a finding is at or above this severity: info, low, medium "
+            "(default), high, critical or none; overrides the policy's fail-on",
+        )
+        parser.add_argument(
+            "--baseline",
+            metavar="FILE",
+            help="a baseline from `holup baseline create`: findings in it are counted, not "
+            "reported, and --fail-on applies to new findings only",
+        )
     parser.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
     _add_policy_flags(parser)
     parser.add_argument(
@@ -195,6 +213,20 @@ def _add_check_flags(parser: argparse.ArgumentParser) -> None:
     _add_remote_flags(parser)
 
 
+def _add_target_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        help="GGUF files, directories searched for *.gguf, https:// URLs, hf:// targets or "
+        "store targets (ollama://, lmstudio://, hf-cache://, llamacpp://)",
+    )
+    for name in STORES:
+        parser.add_argument(
+            f"--{name}", action="store_true", help=f"scan the whole {name}:// store"
+        )
+    parser.add_argument("--stores", action="store_true", help="scan all four local model stores")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="holup",
@@ -204,18 +236,44 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     scan = sub.add_parser("scan", help="scan files and directories, for people or for CI")
-    scan.add_argument(
-        "paths",
-        nargs="*",
-        help="GGUF files, directories searched for *.gguf, https:// URLs, hf:// targets or "
-        "store targets (ollama://, lmstudio://, hf-cache://, llamacpp://)",
-    )
-    for name in STORES:
-        scan.add_argument(f"--{name}", action="store_true", help=f"scan the whole {name}:// store")
-    scan.add_argument("--stores", action="store_true", help="scan all four local model stores")
+    _add_target_args(scan)
     scan.add_argument("--format", choices=FORMATS, default="text")
     scan.add_argument("--output", help="write the report to this file instead of stdout")
+    scan.add_argument(
+        "--update-baseline",
+        action="store_true",
+        help="with --baseline: after the scan, accept every current finding into the baseline "
+        "file and exit 0 (see `holup baseline update`)",
+    )
     _add_check_flags(scan)
+
+    baseline = sub.add_parser(
+        "baseline",
+        help="record today's findings so a scan reports only new ones",
+        description="Adopt holup in CI without fixing every finding first: `create` writes the "
+        "findings now present, `scan --baseline FILE` reports and fails on new ones only.",
+    )
+    baseline_sub = baseline.add_subparsers(dest="baseline_command")
+    create = baseline_sub.add_parser("create", help="scan targets and write a baseline file")
+    _add_target_args(create)
+    create.add_argument(
+        "--output", default=DEFAULT_FILE, help=f"baseline file (default {DEFAULT_FILE})"
+    )
+    create.add_argument("--force", action="store_true", help="overwrite an existing file")
+    _add_check_flags(create, judging=False)
+    update = baseline_sub.add_parser(
+        "update", help="rescan targets and rewrite an existing baseline file"
+    )
+    _add_target_args(update)
+    update.add_argument(
+        "--baseline", default=DEFAULT_FILE, metavar="FILE", help=f"default {DEFAULT_FILE}"
+    )
+    update.add_argument(
+        "--prune",
+        action="store_true",
+        help="only drop entries that are fixed; do not accept new findings",
+    )
+    _add_check_flags(update, judging=False)
 
     guard = sub.add_parser(
         "guard",
@@ -436,13 +494,15 @@ def _scan_settings(
     ignore: IgnoreRules | None,
     options: RemoteOptions,
     on_hash: Callable[[StoreItem], None] | None = None,
+    baseline: Baseline | None = None,
 ) -> ScanSettings:
     return ScanSettings(
         options=options,
         limits=_limits(args),
         ignore=ignore,
         policy=policy,
-        fail_on=args.fail_on,
+        baseline=baseline,
+        fail_on=getattr(args, "fail_on", None),
         online=args.online,
         upstream=args.upstream,
         by_magic=args.by_magic,
@@ -453,26 +513,51 @@ def _scan_settings(
     )
 
 
-def _cmd_scan(args: argparse.Namespace) -> int:
-    try:
-        if args.fail_on is not None and args.fail_on.lower() != "none":
-            Severity.parse(args.fail_on)
-        ignore = resolve_ignore(args.ignore_file)
-        policy = _load_policy(args)
-    except (ValueError, OSError) as exc:
-        print(f"holup: {exc}", file=sys.stderr)
-        return EXIT_USAGE
-    if policy is not None:
-        report_note(f"using policy {printable(policy.origin, 200)}")
-    options = _remote_options(args)
-    if options is None:
-        return EXIT_USAGE
-
+def _targets(args: argparse.Namespace) -> list[str]:
     targets = list(args.paths)
     if args.stores:
         targets += [f"{name}://" for name in STORES]
     else:
         targets += [f"{name}://" for name in STORES if getattr(args, name.replace("-", "_"))]
+    return targets
+
+
+def _prepare(
+    args: argparse.Namespace, baseline_path: str | None
+) -> tuple[IgnoreRules | None, Policy | None, Baseline | None, RemoteOptions] | None:
+    """Load what a scan needs. None means something was unusable and has been reported."""
+    try:
+        fail_on = getattr(args, "fail_on", None)
+        if fail_on is not None and fail_on.lower() != "none":
+            Severity.parse(fail_on)
+        ignore = resolve_ignore(args.ignore_file)
+        policy = _load_policy(args)
+        baseline = load_baseline(baseline_path) if baseline_path else None
+    except (ValueError, OSError) as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return None
+    if policy is not None:
+        report_note(f"using policy {printable(policy.origin, 200)}")
+        for entry in policy.suppressions:
+            if entry.expired(date.today()):
+                report_note(
+                    f"{entry.describe()} expired on {entry.expires}; it no longer suppresses"
+                )
+    options = _remote_options(args)
+    if options is None:
+        return None
+    return ignore, policy, baseline, options
+
+
+def _cmd_scan(args: argparse.Namespace) -> int:
+    if args.update_baseline and not args.baseline:
+        print("holup: --update-baseline needs --baseline FILE", file=sys.stderr)
+        return EXIT_USAGE
+    prepared = _prepare(args, args.baseline)
+    if prepared is None:
+        return EXIT_USAGE
+    ignore, policy, baseline, options = prepared
+    targets = _targets(args)
     if not targets:
         print(
             "holup: nothing to scan: give a path or a store flag such as --stores", file=sys.stderr
@@ -484,7 +569,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             size = human_size(item.size)
             print(f"holup: hashing {printable(item.display, 200)} ({size})", file=sys.stderr)
 
-    settings = _scan_settings(args, policy, ignore, options, on_hash)
+    settings = _scan_settings(args, policy, ignore, options, on_hash, baseline)
     outcome = run_scan(targets, settings, report_failure)
     report = render(outcome.results, args.format)
     if args.output:
@@ -497,8 +582,57 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         sys.stdout.write(report)
     if outcome.errors:
         return EXIT_USAGE
+    if args.update_baseline and baseline is not None:
+        return _save_baseline(
+            baseline.path, updated_entries(baseline, outcome.results), len(outcome.results)
+        )
     hit = any(fails(r, args.fail_on, policy) for r in outcome.results)
     return EXIT_FINDINGS if hit else EXIT_OK
+
+
+def _save_baseline(path: str, entries: list, files: int, overwrite: bool = True) -> int:
+    try:
+        write_baseline(path, entries, overwrite)
+    except FileExistsError:
+        print(f"holup: {path} exists, use --force to overwrite it", file=sys.stderr)
+        return EXIT_USAGE
+    except OSError as exc:
+        print(f"holup: cannot write {path}: {exc.strerror or exc}", file=sys.stderr)
+        return EXIT_USAGE
+    noun = "finding" if len(entries) == 1 else "findings"
+    print(f"holup: wrote {path}: {len(entries)} {noun}", file=sys.stderr)
+    return EXIT_OK
+
+
+def _cmd_baseline(args: argparse.Namespace) -> int:
+    if args.baseline_command not in ("create", "update"):
+        print("holup: baseline needs a subcommand: create or update", file=sys.stderr)
+        return EXIT_USAGE
+    updating = args.baseline_command == "update"
+    prepared = _prepare(args, args.baseline if updating else None)
+    if prepared is None:
+        return EXIT_USAGE
+    ignore, policy, baseline, options = prepared
+    targets = _targets(args)
+    if not targets:
+        print(
+            "holup: nothing to scan: give a path or a store flag such as --stores", file=sys.stderr
+        )
+        return EXIT_USAGE
+    settings = _scan_settings(args, policy, ignore, options, None, baseline)
+    outcome = run_scan(targets, settings, report_failure)
+    if outcome.errors:
+        print("holup: not writing a baseline while a target could not be scanned", file=sys.stderr)
+        return EXIT_USAGE
+    if baseline is None:
+        root = Path(args.output).resolve().parent
+        entries = entries_from(outcome.results, root)
+        return _save_baseline(args.output, entries, len(outcome.results), overwrite=args.force)
+    if args.prune:
+        entries = without_fixed(baseline, outcome.results)
+    else:
+        entries = updated_entries(baseline, outcome.results)
+    return _save_baseline(baseline.path, entries, len(outcome.results))
 
 
 def _scan_all(
@@ -1010,22 +1144,13 @@ def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
     if not command:
         print("holup: guard needs a command: holup guard [options] -- COMMAND", file=sys.stderr)
         return EXIT_USAGE
-    try:
-        if args.fail_on is not None and args.fail_on.lower() != "none":
-            Severity.parse(args.fail_on)
-        ignore = resolve_ignore(args.ignore_file)
-        policy = _load_policy(args)
-    except (ValueError, OSError) as exc:
-        print(f"holup: {exc}", file=sys.stderr)
+    prepared = _prepare(args, args.baseline)
+    if prepared is None:
         return EXIT_USAGE
-    if policy is not None:
-        report_note(f"using policy {printable(policy.origin, 200)}")
-    options = _remote_options(args)
-    if options is None:
-        return EXIT_USAGE
+    ignore, policy, baseline, options = prepared
     return run_guard(
         command,
-        _scan_settings(args, policy, ignore, options),
+        _scan_settings(args, policy, ignore, options, None, baseline),
         explicit=args.target,
         discovering=not args.no_discover,
         allow_no_model=args.allow_no_model,
@@ -1049,6 +1174,7 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
     args.guard_command = command
     handlers = {
         "scan": _cmd_scan,
+        "baseline": _cmd_baseline,
         "guard": lambda a: _cmd_guard(a, execute or execute_command),
         "inspect": _cmd_inspect,
         "template": _cmd_template,

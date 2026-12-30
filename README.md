@@ -373,7 +373,7 @@ apply. A realistic file is in [examples/holup.toml](examples/holup.toml).
 ```toml
 [policy]
 fail-on = "medium"              # the --fail-on flag, when given, wins
-violation-severity = "high"     # severity of HU601 to HU608
+violation-severity = "high"     # severity of HU601 to HU608 (HU609 is medium)
 
 [policy.severity]               # any rule: info, low, medium, high, critical or "off"
 HU205 = "off"
@@ -447,6 +447,61 @@ holup policy init [--output holup.toml]              # a commented starter; neve
 The GitHub Action takes the file as `policy:` (see below), and the pre-commit hook finds
 `holup.toml` by itself because hooks run from the repository root.
 
+### Baselines and suppressions
+
+To adopt holup in CI without fixing every existing finding first, record what is there now and
+fail only on what is new.
+
+```
+holup baseline create models --output holup-baseline.json   # commit this file
+holup scan models --baseline holup-baseline.json            # fails on new findings only
+holup baseline update models                                # accept the current state
+holup baseline update models --prune                        # only drop fixed entries
+```
+
+- `scan --baseline FILE` prints new findings as usual and counts the rest as baselined.
+  `--fail-on` (or the policy's) applies to new findings only. Entries whose finding is gone from
+  a scanned file are reported as fixed in the summary; entries of files that were not scanned
+  are left alone. `scan --baseline FILE --update-baseline` rewrites the file after the scan and
+  exits 0. `holup guard` takes `--baseline` too, and `holup.check(..., baseline=FILE)` does the
+  same in Python (`FileResult.baselined`, `Report.fixed`).
+- The file is JSON, sorted, with no timestamp and one finding per line, so a diff shows what
+  changed. Each entry has a `fingerprint`, the `file`, the `rule_id`, the `severity` and the
+  `message` (and `location` when there is one). The fingerprint is a SHA-256 of the rule id,
+  the file identity and the evidence. The identity is the path relative to the baseline file's
+  directory, or the name of a store or URL target (`ollama://llama3.2:1b`), so a store model
+  whose blob changed keeps it. The evidence is the finding's location (a metadata key, a tensor
+  or a template) when it has one, else its message. Byte offsets, severities and ordering are
+  not part of it, so unrelated edits to a file do not make old findings look new. Renaming a
+  local file does: its findings are new under the new name.
+- Policy findings are part of the baseline, and so is `HU609`. Findings hidden by `.holupignore`
+  or `[[suppress]]` are not recorded, so they show up as fixed if they were baselined before.
+- SARIF output sets `baselineState` on every result when a baseline is given: `new`,
+  `unchanged` for baselined findings and `absent` for fixed ones, so GitHub code scanning shows
+  the difference. JSON adds `baselined` and `fixed` per file and a `baseline` summary.
+
+A suppression says why a finding is accepted, who owns it and when to look again. Entries go in
+`holup.toml` (or `[[tool.holup.suppress]]` in `pyproject.toml`), outside the `[policy]` table:
+
+```toml
+[[suppress]]
+rule = "HU205"                 # a rule id or a glob such as "HU2*"; required
+path = "models/legacy/*"       # optional, matched like a policy override path
+reason = "vendor template, reviewed in SEC-123"   # required
+owner = "ml-platform"          # optional
+expires = 2027-06-30           # optional ISO date, valid through that day
+```
+
+- A missing or empty `reason`, an unknown key, a rule that matches nothing or a bad date is a
+  configuration error: the scan exits 2 and names the entry.
+- Suppressed findings are not reported or counted against `--fail-on`. They are counted in the
+  summary, printed with their reason in text, listed with reason, owner and expiry in JSON
+  (`suppressions`), and emitted in SARIF with `suppressions` of kind `external` and the
+  reason as justification.
+- After `expires` the entry stops suppressing. The findings it covered are reported again, with
+  one `HU609` finding per file naming the entry, and a note is printed on stderr.
+- `.holupignore` works exactly as before. `--no-policy` also skips suppressions.
+
 ### Ignore file
 
 `.holupignore` in the working directory is read automatically, or pass `--ignore-file`.
@@ -481,6 +536,7 @@ repos:
     fail-on: medium
     sarif-file: holup.sarif   # optional, for github/codeql-action/upload-sarif
     policy: holup.toml        # optional, default: holup.toml or [tool.holup] if present
+    baseline: holup-baseline.json   # optional, fail only on findings not in the baseline
 ```
 
 Leave `fail-on` unset to use the policy's `fail-on`; a value there overrides the policy.
