@@ -53,6 +53,7 @@ holup scan --stores                           # models in Ollama, LM Studio, HF 
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
 holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
+holup baseline create . --output holup-baseline.json   # then `scan --baseline` fails only on new findings
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
