@@ -41,9 +41,12 @@ REMOTE_PREFIXES = ("https://", "http://", "hf://")
 class RemoteError(OSError):
     """A remote scan could not be completed. The message is safe to print."""
 
-    def __init__(self, message: str, status: int | None = None) -> None:
+    def __init__(
+        self, message: str, status: int | None = None, retry_after: float | None = None
+    ) -> None:
         super().__init__(message)
         self.status = status  # the HTTP status, when the server answered with one
+        self.retry_after = retry_after  # seconds from a Retry-After header, when it had one
 
 
 def is_remote(target: str) -> bool:
@@ -273,7 +276,9 @@ def _http_error(resp: _Response, options: RemoteOptions) -> RemoteError:
         hint = f" ({why + '; ' if why else ''}{how})"
     elif resp.status == 429:
         hint = " (rate limited, try again later)"
-    return RemoteError(f"HTTP {resp.status} {reason}{hint}", resp.status)
+    wait = (resp.header("Retry-After") or "").strip()
+    retry_after = float(wait) if wait.isdigit() and len(wait) <= 6 else None
+    return RemoteError(f"HTTP {resp.status} {reason}{hint}", resp.status, retry_after)
 
 
 def fetch_bytes(url: str, options: RemoteOptions, max_bytes: int, accept: str = "*/*") -> bytes:
@@ -299,7 +304,7 @@ def fetch_range(url: str, options: RemoteOptions, start: int, length: int) -> by
     try:
         if resp.status != 206:
             raise (
-                _http_error(resp, options.token is not None)
+                _http_error(resp, options)
                 if resp.status != 200
                 else (RemoteError("server ignores Range requests"))
             )

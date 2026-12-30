@@ -24,6 +24,7 @@ holup baseline create . --output holup-baseline.json   # then \`scan --baseline\
 holup policy init --output holup.toml         # write a starter policy; \`holup policy check\` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup runtimes                                # llama.cpp and Ollama on this machine, with known GGUF parser advisories
+holup watch --repo ORG/REPO --state watch.json   # what changed in a Hugging Face repo since the last run
 holup serve --root models/ --token-file token       # scan over HTTP: uploads and files under --root
 holup rules                                   # the rule catalog; \`holup rules HU111\` explains one`;
 

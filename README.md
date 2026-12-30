@@ -65,6 +65,7 @@ holup baseline create . --output holup-baseline.json   # then `scan --baseline` 
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup runtimes                                # llama.cpp and Ollama on this machine, with known GGUF parser advisories
+holup watch --repo ORG/REPO --state watch.json   # what changed in a Hugging Face repo since the last run
 holup serve --root models/ --token-file token       # scan over HTTP: uploads and files under --root
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
@@ -615,6 +616,56 @@ holup diff a.gguf b.gguf --ignore-quantization --format json
   a file that is not GGUF). `--format json` prints the same sections as a document with `a`, `b`
   and `ignore_quantization`; lists are capped at 200 entries with a `*_count` next to them.
   Network flags are those of remote scanning.
+
+### Watch Hugging Face repositories
+
+`holup watch` tells you when a Hugging Face GGUF repository changed and whether the change
+matters. Reported attacks swapped a clean chat template for a poisoned one after upload, which is
+what a watch catches. Run it from cron or a scheduled workflow.
+
+```
+holup watch --repo unsloth/Qwen3.5-9B-GGUF --repo bartowski/SmolLM2-135M-Instruct-GGUF --state watch.json
+holup watch --repos-file watched-repos.txt --state watch.json --format markdown
+holup watch --org ggml-org --max-repos 100 --state watch.json --format sarif --output watch.sarif
+holup watch --repos-file watched-repos.txt --state watch.json --webhook https://example.com/hook
+```
+
+- What to watch: `--repo ORG/REPO` (repeatable), `--repos-file FILE` (one `hf://ORG/REPO` or
+  `ORG/REPO` per line, `#` comments) and `--org NAME` (every public GGUF repository of an
+  organization, from the Hub API). Repositories are followed on `main`. `--org` refuses an
+  organization with more than `--max-repos` repositories (default 200) instead of watching a part
+  of it.
+- State: `--state FILE` is JSON with sorted keys, made to be committed and diffed. Per repository
+  it records the last seen commit and, per GGUF file, the size and Hub SHA-256, the hash of the
+  header bytes, the findings, and the hash, layout-normalized fingerprint and fingerprint-database
+  identity of each chat template. Chat template text is kept once per repository (up to 200,000
+  characters each) so a later change can be compared with it.
+- Cost: one Hub API call per repository per run reads its commit and file list (with sizes and
+  LFS hashes). A repository whose commit matches the state costs nothing more. When the commit
+  moved, only files that are new, or whose size or Hub hash differ, are scanned, header bytes
+  only, at the commit that was listed and within `--max-remote-bytes`. HTTP 429 is retried with a
+  growing pause (the `Retry-After` header when there is one), up to four times. The token rules
+  are those of [remote scanning](#scan-before-you-download).
+- The first run for a repository records a baseline and never fails, whatever it contains; scan it
+  with `holup scan` for that. Later runs report, per repository: `changed` (files added or
+  removed, a file whose header or tensor data changed, a chat template changed, findings new or
+  gone), `updated` (the commit moved but no GGUF file did), or `unchanged`. A changed chat
+  template shows what the fingerprint database says before and after, the added, removed and
+  edited text, the findings the new text introduces, and with `--diff` the unified diff. Files
+  that share the same change are one row.
+- Exit codes: `0` nothing new at or above `--fail-on` (default `medium`; `none` never fails),
+  `1` a new finding at or above it (in a changed or added file), `2` an error: a repository that
+  could not be read, a bad argument or state file, or a failed webhook. When some repositories
+  fail, the others are still checked and saved, and the failed ones keep their old state. A
+  repository that disappears from an organization listing is left alone.
+- Formats (`--format`): `text`, `json`, `sarif` (the new findings, located at
+  `hf://ORG/REPO/FILE`) and `markdown`.
+- `--webhook URL` POSTs the JSON report to that URL when a repository changed or could not be read.
+  This sends scan results (repository names, file names, findings and template text) to that URL,
+  so use one you control. The URL must be `https` (plain `http` only for localhost), the request
+  has a 10 second timeout, redirects are not followed, and no token or credential is ever sent.
+- A scheduled GitHub Actions workflow that keeps the state in the repository and opens or updates
+  an issue is in [`examples/holup-watch.yml`](examples/holup-watch.yml).
 
 ### Local model stores
 

@@ -100,6 +100,8 @@ from holup.stores import (
     store_rows,
 )
 from holup.textutil import printable
+from holup.watch import add_parser as add_watch_parser
+from holup.watch import cmd_watch
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -627,6 +629,8 @@ def build_parser() -> argparse.ArgumentParser:
         "critical or none (default: the policy's fail-on, else medium)",
     )
     _add_policy_flags(runtimes)
+
+    add_watch_parser(sub)
 
     serve = sub.add_parser(
         "serve",
@@ -1746,6 +1750,7 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "policy": _cmd_policy,
         "rules": _cmd_rules,
         "runtimes": _cmd_runtimes,
+        "watch": cmd_watch,
         "serve": _cmd_serve,
     }
     handler = handlers.get(args.command)
