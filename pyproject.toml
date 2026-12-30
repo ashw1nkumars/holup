@@ -74,6 +74,7 @@ replacement = '](https://github.com/ashw1nkumars/holup/blob/main/\1)'
 include = [
     "/src",
     "/tests",
+    "/scripts",
     "/docs/rules.md",
     "/.pre-commit-hooks.yaml",
     "/action.yml",
