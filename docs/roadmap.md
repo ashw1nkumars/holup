@@ -1,8 +1,8 @@
 # Roadmap
 
 Twenty-five features that would make holup the tool people reach for before they load, ship or
-host a GGUF model, ranked. The top ten are being built now; the rest are recorded here so the
-reasoning is not lost.
+host a GGUF model, ranked. The top ten are built and open as pull requests; the rest are
+recorded here so the reasoning is not lost.
 
 Written in December 2026 from what was known about the field at the time; it was not checked
 against a fresh market survey. Revisit the ranking before starting anything below the top ten.
@@ -37,16 +37,16 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 
 | Rank | Feature | Area | Impact | Rarity | Effort | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | Scan before you download | Reach | High | High | M | Building |
-| 2 | Chat-template provenance | Detection | High | High | M | Building |
-| 3 | In-browser scanner | Reach | High | High | M | Building |
-| 4 | Policy as code | Workflow | High | Medium | M | Building |
-| 5 | `holup diff` | Supply chain | High | High | M | Building |
-| 6 | Consistency and tokenizer rules | Detection | High | High | M | Building |
-| 7 | AI-BOM and hash verification | Supply chain | High | Medium | M | Building |
-| 8 | Local model stores | Reach | High | High | M | Building |
-| 9 | Pre-load guard and Python API | Reach | Medium | High | S | Building |
-| 10 | Template dataflow analysis | Detection | Medium | High | M | Building |
+| 1 | Scan before you download | Reach | High | High | M | Open, #15 |
+| 2 | Chat-template provenance | Detection | High | High | M | Open, #16 |
+| 3 | In-browser scanner | Reach | High | High | M | Open, #26 |
+| 4 | Policy as code | Workflow | High | Medium | M | Open, #22 |
+| 5 | `holup diff` | Supply chain | High | High | M | Open, #17 |
+| 6 | Consistency and tokenizer rules | Detection | High | High | M | Open, #18 |
+| 7 | AI-BOM and hash verification | Supply chain | High | Medium | M | Open, #21 |
+| 8 | Local model stores | Reach | High | High | M | Open, #20 |
+| 9 | Pre-load guard and Python API | Reach | Medium | High | S | Open, #23 |
+| 10 | Template dataflow analysis | Detection | Medium | High | M | Open, #19 |
 | 11 | Signature verification | Supply chain | High | Medium | L | Later |
 | 12 | Deep weight checks | Detection | Medium | High | L | Later |
 | 13 | Template fingerprints | Supply chain | Medium | High | M | Later |
@@ -64,8 +64,8 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 25 | Server mode | Workflow | Low | Low | M | Later |
 
 Alongside the top ten, two pieces of quality work: a scan of the most-downloaded GGUF models on
-Hugging Face with every finding triaged, and the false-positive fixes that triage calls for. A
-rule that fires on popular, legitimate models trains people to ignore it.
+Hugging Face with every finding triaged (#24), and the false-positive fixes that triage calls for
+(#25). A rule that fires on popular, legitimate models trains people to ignore it.
 
 ## Details
 
