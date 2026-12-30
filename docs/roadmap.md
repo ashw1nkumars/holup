@@ -108,7 +108,7 @@ a browser, in a model store) rank high, because a scanner nobody runs protects n
 | 20 | Model card and license cross-check | Supply chain | Medium | Medium | M | Done, #43 |
 | 21 | Hub watch | Reach | Medium | Medium | M | Later |
 | 22 | Deep weight checks | Detection | Medium | High | L | Later |
-| 23 | Lineage report | Supply chain | Medium | Medium | M | Later |
+| 23 | Lineage report | Supply chain | Medium | Medium | M | Done |
 | 24 | Safetensors headers | Detection | Low | Low | L | Later |
 | 25 | Server mode | Workflow | Low | Low | M | Later |
 
@@ -207,7 +207,7 @@ Linux and Windows (#29).
 22. **Deep weight checks.** Opt in to reading tensor data to find NaN or infinite values, all-zero
     tensors and broken quantization scales. Catches broken quants and crude tampering.
 23. **Lineage report.** Walk the base-model chain from a quant back through fine-tunes to the
-    original release, with licenses at each step.
+    original release, with licenses at each step. Built (`holup lineage`, rules HU216 to HU219).
 24. **Safetensors headers.** Apply the same structural discipline to safetensors. Other scanners
     already cover safetensors, so this would widen holup more than it would add.
 25. **Server mode.** `holup serve` exposes scanning over HTTP for registries and upload pipelines,

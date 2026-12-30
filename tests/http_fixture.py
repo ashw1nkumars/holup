@@ -28,6 +28,7 @@ class Server:
     repos: dict[tuple[str, str, str], dict[str, bytes]] = field(default_factory=dict)
     raw_api: dict[str, bytes] = field(default_factory=dict)  # "org/repo" -> raw JSON body
     cards: dict[str, bytes] = field(default_factory=dict)  # "org/repo" -> /api/models body
+    card_status: dict[str, int] = field(default_factory=dict)  # "org/repo" -> /api/models status
     gated: dict[str, str] = field(default_factory=dict)  # "org/repo" -> token that unlocks it
     commits: dict[str, str] = field(default_factory=dict)  # "org/repo" -> commit in ?blobs=true
     not_lfs: set[str] = field(
@@ -172,7 +173,11 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
                 return
             card = re.fullmatch(r"models/([^/]+)/([^/]+)", rest)
             if card:
-                body = state.cards.get("/".join(card.groups()))
+                name = "/".join(card.groups())
+                if name in state.card_status:
+                    self.send(state.card_status[name], b"{}", dict(state.error_headers))
+                    return
+                body = state.cards.get(name)
                 self.send(*((200, body, {}) if body is not None else (404, b"{}", {})))
                 return
             match = re.fullmatch(r"models/([^/]+)/([^/]+)/revision/(.+)", rest)

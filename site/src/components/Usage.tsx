@@ -16,6 +16,7 @@ holup diff a.gguf b.gguf                      # what changed between two files
 holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
+holup lineage hf://ORG/REPO                  # base-model chain, fine-tunes and merges, license at each step
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
 holup verify-signature model.gguf --public-key key.pub   # check an OpenSSF model signing signature
 holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)

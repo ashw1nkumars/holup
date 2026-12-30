@@ -6,6 +6,19 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `holup lineage TARGET...` walks the base-model chain of a GGUF through fine-tunes and merges to
+  the original release (model cards over the network, for `hf://` targets and local files with
+  `--online` or `--upstream`), as a text tree or JSON with the relation, normalized license,
+  revision and gated or unavailable state at every node. Bounded by `--max-depth` (6) and
+  `--max-requests` (32), one request per repository per run, with a pause between requests.
+- New rules `HU216` (license becomes more permissive up the chain), `HU217` (loop in the chain),
+  `HU218` (ancestor card gated, missing or unreadable) and `HU219` (merge of parents with
+  incompatible licenses), category `metadata`. They run in `scan` and `inspect` wherever the
+  card cross-check runs.
+- `holup bom` carries the full ancestry: nested CycloneDX `pedigree.ancestors` and SPDX
+  `descendantOf` relationships, with licenses, when the chain was resolved.
+- License classes: PolyForm, BUSL, SSPL and Elastic licenses count as restricted and OpenMDW as
+  permissive.
 - `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
   `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
   `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF

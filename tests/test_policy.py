@@ -612,6 +612,7 @@ def test_inspect_shows_the_policy_and_applies_it(work, capsys) -> None:
 
 def hub(server, template=TEMPLATE, org="Qwen", repo="Base") -> str:
     server.add_repo(org, repo, {"chat_template.jinja": template.encode()})
+    server.cards[f"{org}/{repo}"] = b'{"cardData": {"license": "mit"}}'  # a readable card
     return f"{server.base}/{org}/{repo}"
 
 
