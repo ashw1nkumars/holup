@@ -6,6 +6,20 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Hidden payload detection. holup now identifies what the bytes no tensor claims (after the last
+  tensor, between tensors, before the first one) and long binary metadata values actually are,
+  using magic numbers with header checks: PE, ELF, Mach-O (thin and universal), Java class, ZIP and
+  JAR, tar, gzip, zlib, bzip2, xz, 7-Zip, RAR, Python pickle, shell, Python and PowerShell scripts,
+  and base64 text that decodes to one of these. New category `payload` with rules `HU701` to
+  `HU706` (executable, archive, script, pickle, high-entropy blob, region not inspected). A
+  payload finding replaces `HU016` for its region and `HU202` and `HU203` for a metadata value.
+- Remote scans fetch the unclaimed regions with extra range requests, bounded by the new
+  `--max-tail-bytes` (default 2M, tail first, the start and end of a large region; 0 turns it
+  off). The bytes count in the fetched figure, and text output says how many were for this. The
+  browser scanner does the same. `holup.check(max_tail_bytes=...)` sets it from Python.
+- `holup carve FILE --output DIR` writes each identified region as an inert `.bin` file (owner
+  read/write only) with a JSON manifest of offsets, lengths, SHA-256 and identification.
+- `HU016` findings now carry the offset of the unclaimed region.
 - Baselines. `holup baseline create TARGET... [--output FILE]` records the current findings in a
   sorted, diff-friendly JSON file with a stable fingerprint per finding (rule, file identity and
   the finding's location or message; never byte offsets or severities). `holup scan --baseline
@@ -19,6 +33,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   reason is a configuration error (exit 2). An expired entry stops suppressing and raises
   `HU609`. Suppressed findings are counted, listed with their reason in text and JSON, and
   marked with `suppressions` in SARIF. `.holupignore` is unchanged.
+- `holup sanitize FILE --output OUT [--dry-run] [--format json]` writes a cleaned copy of a local
+  GGUF file: it removes bytes after the last tensor (padding kept), strips invisible and
+  bidirectional control characters from metadata strings and chat templates, and with options
+  closes gaps between tensors (`--remove-gaps`), zeroes unclaimed bytes (`--zero-unclaimed`) and
+  replaces chat templates from a file or from the upstream model (`--template-file`,
+  `--template-from-upstream`). The input is never modified, the output is written atomically and
+  verified byte by byte, tensor data is streamed, and a file that needs no change is copied
+  byte for byte. Remote targets are refused.
+- `holup.gguf_write`, a GGUF writer (value encoders, header helpers, `write_gguf`).
 - Offline template fingerprints. A database of the chat templates of about 150 official,
   ungated repositories ships as package data (`holup/data/template_fingerprints.json`, built by
   `scripts/make_fingerprints.py`). Every scan identifies each template as exact, equivalent

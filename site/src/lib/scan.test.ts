@@ -3,6 +3,7 @@ import {
   type ByteReader,
   type Engine,
   type Step,
+  type Tail,
   FIRST_CHUNK,
   ScanError,
   detectKind,
@@ -37,7 +38,54 @@ function fakeEngine(needs: number[]): Engine & { seen: number[] } {
   };
 }
 
+function tailEngine(ranges: [number, number][]): Engine & { tails: (Tail | undefined)[] } {
+  const tails: (Tail | undefined)[] = [];
+  return {
+    tails,
+    async scan(_prefix, _size, _name, tail): Promise<Step> {
+      tails.push(tail);
+      return tail
+        ? { kind: "done", report: { tool: "holup" }, tensors: 1, keys: 1 }
+        : { kind: "tail", ranges };
+    },
+  };
+}
+
 describe("runScan", () => {
+  it("fetches the unclaimed ranges holup asks for and counts them", async () => {
+    const reader = memoryReader(10 * FIRST_CHUNK);
+    const engine = tailEngine([[9 * FIRST_CHUNK, 9 * FIRST_CHUNK + 100], [10 * FIRST_CHUNK - 50, 10 * FIRST_CHUNK]]);
+    const out = await runScan(reader, engine, "m.gguf", { maxBytes: 256 << 20 });
+    expect(reader.reads).toEqual([
+      [0, FIRST_CHUNK],
+      [9 * FIRST_CHUNK, 9 * FIRST_CHUNK + 100],
+      [10 * FIRST_CHUNK - 50, 10 * FIRST_CHUNK],
+    ]);
+    expect(out.bytesRead).toBe(FIRST_CHUNK + 150);
+    expect(engine.tails[1]?.starts).toEqual([9 * FIRST_CHUNK, 10 * FIRST_CHUNK - 50]);
+    expect(engine.tails[1]?.chunks.map((c) => c.length)).toEqual([100, 50]);
+  });
+
+  it("still finishes when the tail cannot be read", async () => {
+    const reader = memoryReader(10 * FIRST_CHUNK);
+    const real = reader.read.bind(reader);
+    reader.read = async (start, end) => {
+      if (start > 0) throw new ScanError("offline", "network");
+      return real(start, end);
+    };
+    const engine = tailEngine([[9 * FIRST_CHUNK, 10 * FIRST_CHUNK]]);
+    const out = await runScan(reader, engine, "m.gguf", { maxBytes: 256 << 20 });
+    expect(engine.tails[1]).toEqual({ starts: [], chunks: [] });
+    expect(out.bytesRead).toBe(FIRST_CHUNK);
+  });
+
+  it("rejects an engine that asks for the tail twice", async () => {
+    const engine: Engine = { async scan() { return { kind: "tail", ranges: [[0, 1]] }; } };
+    await expect(runScan(memoryReader(100), engine, "m.gguf", { maxBytes: 1 << 20 })).rejects.toMatchObject({
+      kind: "internal",
+    });
+  });
+
   it("scans in one round when the first MiB is enough", async () => {
     const reader = memoryReader(10 * FIRST_CHUNK);
     const engine = fakeEngine([]);

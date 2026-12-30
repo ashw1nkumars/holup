@@ -32,14 +32,17 @@ BLOB = _r(
     "Long base64 or hex blob in a string value",
     Severity.MEDIUM,
     "Real metadata is prose, names and numbers. A long unbroken run of base64 or hex characters "
-    "is how binary data is smuggled through a text field.",
+    "is how binary data is smuggled through a text field. When the payload rules (HU701 to "
+    "HU704) identify what the blob holds, their finding replaces this one.",
 )
 SIGNATURE = _r(
     "HU203",
     "Executable or pickle signature inside a value",
     Severity.HIGH,
     "The value starts like a Windows or Linux executable, a Mach-O binary, a shell script, a "
-    "zip archive or a Python pickle, either directly or after base64 decoding.",
+    "zip archive or a Python pickle, either directly or after base64 decoding. This is the quick "
+    "prefix test. When the payload rules (HU701 to HU704) identify the same value with a full "
+    "header check, their finding replaces this one so it is reported once.",
 )
 BIG_STRING = _r(
     "HU204",

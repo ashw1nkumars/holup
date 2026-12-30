@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 DEFAULT_MAX_BYTES = 128 << 20
 DEFAULT_TIMEOUT = 30.0
+DEFAULT_TAIL_BYTES = 2 << 20
 DEFAULT_ENDPOINT = "https://huggingface.co"
 MAX_REDIRECTS = 5
 MAX_JSON_BYTES = 8 << 20
@@ -95,6 +96,7 @@ class RemoteOptions:
     token: str | None = field(default=None, repr=False)
     endpoint: str = DEFAULT_ENDPOINT
     implicit_token_disabled: bool = False
+    max_tail_bytes: int = DEFAULT_TAIL_BYTES  # for unclaimed regions; 0 turns the tail check off
 
     @classmethod
     def from_env(
@@ -102,6 +104,7 @@ class RemoteOptions:
         max_bytes: int | None = None,
         timeout: float | None = None,
         env: Mapping[str, str] | None = None,
+        max_tail_bytes: int | None = None,
     ) -> Self:
         """Read HF_ENDPOINT and the token. Raises ValueError for an unusable endpoint.
 
@@ -122,6 +125,7 @@ class RemoteOptions:
             token,
             endpoint,
             disabled,
+            max_tail_bytes if max_tail_bytes is not None else DEFAULT_TAIL_BYTES,
         )
 
     def sends_token_to(self, parts: SplitResult) -> bool:
@@ -332,6 +336,7 @@ class HttpSource:
         self.options = options
         self.size = 0
         self.fetched = 0
+        self.extra_fetched = 0  # bytes of `fetched` that came from read_range, not the prefix
         self._prefix = b""
         self._chunk = FIRST_CHUNK
         self._validator: str | None = None
@@ -467,6 +472,47 @@ class HttpSource:
             self._append(resp, end + 1 - first)
         finally:
             resp.close()
+
+    def read_range(self, start: int, end: int) -> bytes:
+        """Fetch exactly bytes [start, end), apart from the prefix. Counted in `fetched`."""
+        if not 0 <= start < end <= self.size:
+            raise RemoteError("asked for a byte range outside the file")
+        have = len(self._prefix)
+        if end <= have:
+            return self._prefix[start:end]
+        if start < have:
+            return self._prefix[start:] + self.read_range(have, end)
+        if self._stream is not None:
+            raise RemoteError("server ignores Range requests")
+        headers = {"Range": f"bytes={start}-{end - 1}"}
+        if self._validator:
+            headers["If-Range"] = self._validator
+        resp = self._get(headers)
+        try:
+            if resp.status == 200:
+                raise (
+                    self._changed()
+                    if self._validator
+                    else RemoteError("server stopped honouring Range requests")
+                )
+            if resp.status != 206:
+                raise _http_error(resp, self.options.token is not None)
+            first, last, total = self._content_range(resp)
+            if total != self.size:
+                raise self._changed()
+            etag = resp.header("ETag")
+            if etag and self._etag and etag != self._etag:
+                raise self._changed()
+            if first != start or last != end - 1:
+                raise RemoteError("server answered a different range than requested")
+            body = resp.read(end - start)
+            if len(body) != end - start:
+                raise RemoteError("connection ended before the whole range arrived")
+        finally:
+            resp.close()
+        self.fetched += len(body)
+        self.extra_fetched += len(body)
+        return body
 
     def _grow(self, target: int) -> None:
         while len(self._prefix) < target:

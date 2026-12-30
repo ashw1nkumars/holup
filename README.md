@@ -48,9 +48,11 @@ holup template model.gguf --show              # chat templates and their finding
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
 holup provenance model.gguf --diff            # compare the chat template with the official one (offline)
 holup diff a.gguf b.gguf                      # what changed between two files
+holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
@@ -132,9 +134,47 @@ and an error for that target. It is never reported as a finding.
   whether a token was sent and where it looks for one, and reminds you that a fine-grained token
   needs read access to gated repos.
 - Reports name the target without its query string, so signed links are not printed.
+- Bytes that no tensor claims are read too, but only a bounded amount (see "Hidden payloads").
 - It still reads no tensor data. A clean remote scan says nothing about the weights, and the
   bytes you scanned are not pinned: download the file later and it could differ, so scan what you
   actually load.
+
+### Hidden payloads
+
+A loader reads the header, the metadata and the tensors, so bytes after the last tensor, between
+tensors or in a long binary metadata value are never used. A file can carry a Windows or Linux
+executable there and still load, and hosting scanners that skip very large files will not look.
+holup finds the bytes no tensor claims (past the padding that alignment explains) and identifies
+them by magic number plus header checks, not by two-byte guesses: PE (a valid PE header), ELF,
+Mach-O (thin and universal), Java class, ZIP and JAR, tar, gzip, zlib, bzip2, xz, 7-Zip, RAR,
+Python pickle, and shell, Python and PowerShell scripts, also when they are base64 text. It
+checks long byte-array and string metadata values the same way. Zero padding and small gaps
+produce nothing.
+
+| rule | finding | severity |
+| --- | --- | --- |
+| HU701 | executable code | critical |
+| HU702 | archive or compressed stream | high |
+| HU703 | script | high |
+| HU704 | Python pickle (critical when it imports os, subprocess and the like) | high |
+| HU705 | 4 KiB or more of random-looking data matching no format | medium |
+| HU706 | unclaimed bytes were not read (remote scan, tail check off or out of budget) | info |
+
+A payload finding replaces HU016 for its region, and HU202 and HU203 for a metadata value, so one
+problem is reported once; HU016 still reports unclaimed bytes holup cannot identify. A local scan
+reads every region (hashing it in full, inspecting the first and last MiB). A remote scan fetches
+the unclaimed regions with extra range requests, at most `--max-tail-bytes` per file (default 2M,
+tail first; a larger region contributes its start and its end; `0` turns the check off and HU706
+says so). The bytes count in the "fetched" figure and text output shows how many were for this.
+Real models have no unclaimed bytes, so the check costs nothing for them. A payload hidden in the
+middle of a region larger than the budget is not seen; scan a local copy for a full read. The
+browser scanner does the same with the same budget.
+
+`holup carve FILE --output DIR` writes each identified region and metadata value to `DIR` as
+`.bin` files (owner read/write only, never executable, named from offsets) with a `manifest.json`
+holding offsets, lengths, SHA-256, entropy and what each piece was identified as. Nothing is run
+or unpacked. It exits `1` when it wrote something, `0` when there was nothing to carve, and works
+on local files only. `--max-region-bytes` cuts very long regions (default 256M) and marks them.
 
 ### Template provenance
 
@@ -379,6 +419,48 @@ holup verify ollama://llama3.2:1b                             # against the blob
 A match proves the bytes are the ones the Hub lists now. It does not say the publisher's upload
 is safe, and the Hub hash is only as trustworthy as the Hub and your connection to it.
 
+### Write a cleaned copy
+
+`holup sanitize FILE --output OUT` writes a cleaned copy of a local GGUF file. It never
+modifies the input. Remote targets (`https://`, `hf://`, stores) are refused: download the file
+first, and check the download with `holup verify`.
+
+```
+holup sanitize model.gguf --dry-run                     # report what would change, write nothing
+holup sanitize model.gguf -o clean.gguf                 # drop the tail, strip invisible characters
+holup sanitize model.gguf -o clean.gguf --remove-gaps   # also close gaps between tensors
+holup sanitize model.gguf -o clean.gguf --template-from-upstream --upstream hf://ORG/REPO
+holup sanitize model.gguf -o clean.gguf --template-file my.jinja
+```
+
+- By default it removes every byte after the last tensor's padding (the place appended
+  executables and archives hide) and strips zero-width, bidirectional, tag and control characters
+  (what `HU208` and `HU112` report) from metadata strings, string arrays and chat templates.
+  Newlines, carriage returns and tabs are kept. `--keep-tail` and `--keep-invisible` switch these off.
+- `--remove-gaps` closes unclaimed gaps between tensors by rewriting tensor offsets, each tensor
+  kept at an aligned offset. `--zero-unclaimed` instead overwrites unclaimed bytes with zeros and
+  leaves every offset alone. Both need a layout holup can size completely (known tensor types, no
+  overlaps, nothing past the end of the file); otherwise they are an error, and the default tail
+  removal is skipped with a note.
+- Chat templates are replaced only when asked: `--template-file [NAME=]FILE` uses the text of a
+  file, `--template-from-upstream` takes the upstream model's template for every template the
+  file has and the upstream ships (the upstream is `--upstream`, else found as in `provenance`;
+  this needs the network). The new text is analyzed, never rendered, and any rule ids it
+  triggers are listed.
+- Tokenizer vocabulary arrays (`tokenizer.ggml.*`) and metadata keys are never rewritten, even
+  when they hold invisible characters, because that would change the vocabulary. They are
+  reported as left alone. Strings that are not valid UTF-8 are kept byte for byte.
+- Every metadata entry keeps its type and position, and every unchanged entry keeps its exact
+  bytes. Tensor data is streamed in 8 MiB chunks, never held in memory and never recomputed.
+  A file that needs no change is copied byte for byte.
+- The copy goes to a temporary file in the output directory and is renamed into place, so a
+  failure leaves no partial output. OUT may not be the input (symlinks and hard links are
+  resolved) and an existing OUT needs `--force`. After writing, the file is read back and every
+  byte is compared with the plan, tensor by tensor, unless `--no-verify` is given.
+- `--dry-run` prints the same report without writing, `--format json` makes it machine readable.
+  Exit codes: `0` written (or a dry run with nothing to change), `1` a dry run that would change
+  something, `2` an error such as an unreadable file or an unsatisfiable option.
+
 ### Policy as code
 
 A policy file says once which models a team accepts, and every `holup scan` (CI, pre-commit,
@@ -618,6 +700,9 @@ Pyodide inside a Web Worker, so the page stays responsive. A file is read with `
 with 1 MiB and growing as the parser asks for more, so a multi-gigabyte model costs a few MiB. The
 bytes stay in the browser: nothing is uploaded, and the page shows how much was read. A holup JSON
 report dropped on the page is recognised by its content and shown as before.
+
+When the file has bytes no tensor claims, the page also reads up to 2 MiB of them (the start and
+end of a large region) to look for hidden payloads, and counts them in the bytes read.
 
 Limits: the page reads at most 256 MiB of a local file and 128 MiB of a remote one, and says so when
 a file needs more (use the command line tool). Links work for public files on `huggingface.co` as

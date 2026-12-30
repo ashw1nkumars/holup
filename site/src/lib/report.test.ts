@@ -66,6 +66,7 @@ describe("checksFor", () => {
       "chat-template",
       "consistency",
       "metadata",
+      "payload",
       "structure",
       "tokenizer",
     ]);

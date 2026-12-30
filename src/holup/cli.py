@@ -16,6 +16,7 @@ from holup.baseline import (
     without_fixed,
     write_baseline,
 )
+from holup.carve import carve_file
 from holup.docs import rules_markdown
 from holup.engine import ScanResult
 from holup.findings import Finding, Severity
@@ -73,6 +74,7 @@ from holup.rules.template import extract_templates
 from holup.stores import (
     STORES,
     StoreItem,
+    is_store,
     store_rows,
 )
 from holup.textutil import printable
@@ -98,6 +100,13 @@ def _byte_size(text: str) -> int:
     return value
 
 
+def _tail_bytes(text: str) -> int:
+    """A byte count for --max-tail-bytes, where 0 is allowed and turns the tail check off."""
+    if text.strip() == "0":
+        return 0
+    return _byte_size(text)
+
+
 def _seconds(text: str) -> float:
     try:
         value = float(text)
@@ -114,6 +123,13 @@ def _add_remote_flags(parser: argparse.ArgumentParser) -> None:
         type=_byte_size,
         metavar="BYTES",
         help="most bytes to fetch from one remote file (default 128M; K, M, G suffixes)",
+    )
+    parser.add_argument(
+        "--max-tail-bytes",
+        type=_tail_bytes,
+        metavar="BYTES",
+        help="most bytes to fetch per remote file to inspect what no tensor claims, for "
+        "hidden payloads (default 2M, the start and end of a large region; 0 turns it off)",
     )
     parser.add_argument(
         "--timeout",
@@ -374,6 +390,56 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _add_remote_flags(bom)
 
+    san = sub.add_parser(
+        "sanitize", help="write a cleaned copy of a local GGUF file (the input is never changed)"
+    )
+    san.add_argument("file", metavar="FILE", help="a local GGUF file")
+    san.add_argument("--output", "-o", metavar="OUT", help="where to write the cleaned copy")
+    san.add_argument(
+        "--keep-tail",
+        action="store_true",
+        help="keep bytes after the last tensor (default: remove them, keeping the padding)",
+    )
+    san.add_argument(
+        "--remove-gaps",
+        action="store_true",
+        help="close unclaimed gaps between tensors by rewriting tensor offsets, alignment kept",
+    )
+    san.add_argument(
+        "--zero-unclaimed",
+        action="store_true",
+        help="overwrite bytes no tensor claims (padding and gaps) with zeros, offsets unchanged",
+    )
+    san.add_argument(
+        "--keep-invisible",
+        action="store_true",
+        help="do not strip invisible and bidirectional control characters from metadata strings",
+    )
+    san.add_argument(
+        "--template-file",
+        action="append",
+        default=[],
+        metavar="[NAME=]FILE",
+        help="replace a chat template with the text of FILE (NAME= picks a named template)",
+    )
+    san.add_argument(
+        "--template-from-upstream",
+        action="store_true",
+        help="replace chat templates with the upstream model's (needs network; see `provenance`)",
+    )
+    _add_upstream_flag(san)
+    san.add_argument(
+        "--dry-run", action="store_true", help="report what would change, write nothing"
+    )
+    san.add_argument("--force", action="store_true", help="replace OUT if it exists")
+    san.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="skip re-reading the finished file to check every byte against the plan",
+    )
+    san.add_argument("--format", choices=("text", "json"), default="text")
+    _add_remote_flags(san)
+
     verify = sub.add_parser("verify", help="check local files against a published SHA-256")
     verify.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory or store")
     expected = verify.add_mutually_exclusive_group()
@@ -388,6 +454,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify.add_argument("--format", choices=("text", "json"), default="text")
     _add_remote_flags(verify)
+
+    carve = sub.add_parser(
+        "carve",
+        help="write the hidden regions of a local file out as inert files",
+        description="Find the bytes no tensor claims and the binary metadata values that hold an "
+        "executable, archive, script or pickle, and write each to DIR as a .bin file (owner "
+        "read/write only, never executable) with a manifest.json. Nothing is run or unpacked. "
+        "Exit codes: 1 when something was written, 0 when there was nothing to carve.",
+    )
+    carve.add_argument("file", help="a local GGUF file")
+    carve.add_argument("--output", required=True, metavar="DIR", help="directory to write to")
+    carve.add_argument(
+        "--max-region-bytes",
+        type=_byte_size,
+        metavar="BYTES",
+        help="most bytes written per region (default 256M; longer regions are cut and marked)",
+    )
+    carve.add_argument("--format", choices=("text", "json"), default="text")
 
     stores = sub.add_parser("stores", help="list the local model stores and what they hold")
     stores.add_argument("--format", choices=("text", "json"), default="text")
@@ -447,7 +531,9 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
 
 def _remote_options(args: argparse.Namespace) -> RemoteOptions | None:
     try:
-        return RemoteOptions.from_env(args.max_remote_bytes, args.timeout)
+        return RemoteOptions.from_env(
+            args.max_remote_bytes, args.timeout, max_tail_bytes=args.max_tail_bytes
+        )
     except ValueError as exc:
         print(f"holup: {exc}", file=sys.stderr)
         return None
@@ -899,6 +985,41 @@ def _cmd_bom(args: argparse.Namespace) -> int:
     return EXIT_USAGE if failed else EXIT_OK
 
 
+def _cmd_sanitize(args: argparse.Namespace) -> int:
+    from holup import sanitize as san
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    if args.upstream is not None and not args.template_from_upstream:
+        report_failure("--upstream needs --template-from-upstream")
+        return EXIT_USAGE
+    if args.template_from_upstream and args.template_file:
+        report_failure("--template-file and --template-from-upstream cannot be combined")
+        return EXIT_USAGE
+    try:
+        path = san.check_target(args.file)
+        if args.template_from_upstream:
+            edits = san.templates_from_upstream(path, options, args.upstream, report_note)
+        else:
+            edits = tuple(san.template_from_file(spec) for spec in args.template_file)
+        settings = san.Options(
+            remove_tail=not args.keep_tail,
+            remove_gaps=args.remove_gaps,
+            zero_unclaimed=args.zero_unclaimed,
+            strip_invisible=not args.keep_invisible,
+            templates=edits,
+            verify=not args.no_verify,
+        )
+        plan = san.sanitize(path, args.output, settings, dry_run=args.dry_run, force=args.force)
+    except (san.SanitizeError, OSError) as exc:
+        report_failure(printable(str(exc), 400))
+        return EXIT_USAGE
+    render = san.render_json if args.format == "json" else san.render_text
+    sys.stdout.write(render(plan, args.dry_run))
+    return EXIT_FINDINGS if args.dry_run and plan.changed else EXIT_OK
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     from holup import verify
     from holup.stores import HF_CACHE, OLLAMA
@@ -992,6 +1113,32 @@ def _hub_pick(listing, target, path, base, verify):
         return verify.Expectation(shown, None, reason="the Hub listing could not be fetched")
     rev = listing.commit or target.revision
     return verify.hub_expectation(listing, f"{shown}@{rev[:12]}", path, base)
+
+
+def _cmd_carve(args: argparse.Namespace) -> int:
+    if is_remote(args.file) or is_store(args.file):
+        print("holup: carve works on local files only", file=sys.stderr)
+        return EXIT_USAGE
+    kwargs = {} if args.max_region_bytes is None else {"max_region_bytes": args.max_region_bytes}
+    try:
+        result = carve_file(args.file, args.output, **kwargs)
+    except OSError as exc:
+        print(f"holup: carve failed: {exc.strerror or exc}", file=sys.stderr)
+        return EXIT_USAGE
+    items = [item.as_dict() for item in result.items]
+    if args.format == "json":
+        print(json.dumps({"source": result.source, "size": result.size, "items": items}, indent=2))
+    elif not items:
+        print(f"{printable(args.file, 200)}: nothing to carve")
+    else:
+        print(f"{printable(args.file, 200)}: wrote {len(items)} piece(s) to {args.output}")
+        for item in result.items:
+            names = (
+                ", ".join(sorted({h.name for h in item.hits})) or "unidentified high-entropy data"
+            )
+            print(f"  {item.file}  {item.end - item.start} bytes at {item.start}: {names}")
+        print(f"  manifest: {result.manifest}")
+    return EXIT_FINDINGS if items else EXIT_OK
 
 
 def _cmd_stores(args: argparse.Namespace) -> int:
@@ -1138,6 +1285,8 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "diff": _cmd_diff,
         "bom": _cmd_bom,
         "verify": _cmd_verify,
+        "carve": _cmd_carve,
+        "sanitize": _cmd_sanitize,
         "stores": _cmd_stores,
         "policy": _cmd_policy,
         "rules": _cmd_rules,

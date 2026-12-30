@@ -33,7 +33,7 @@ thresholds behave the same. Nothing is printed.
 | `ignore_file` | Path (or parsed rules). Default: `.holupignore` if present. |
 | `baseline` | Path to a file from `holup baseline create` (or a `holup.Baseline` from `holup.load_baseline(path)`). Baselined findings leave `findings`, only new ones can fail the report. A bad file raises `holup.BaselineError`. |
 | `by_magic`, `verify_blobs` | As the CLI flags of the same names. |
-| `max_remote_bytes`, `timeout` | Limits for remote targets. |
+| `max_remote_bytes`, `timeout`, `max_tail_bytes` | Limits for remote targets. `max_tail_bytes` caps the bytes fetched per file to inspect what no tensor claims (default 2 MiB, 0 turns it off). |
 | `max_string_bytes`, `max_array_length`, `max_array_depth` | Reader limits. |
 
 It raises `ValueError` for options it cannot use (no targets, an unknown severity, a policy that

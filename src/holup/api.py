@@ -179,6 +179,7 @@ def check(
     verify_blobs: bool = False,
     max_remote_bytes: int | None = None,
     timeout: float | None = None,
+    max_tail_bytes: int | None = None,
     max_string_bytes: int | None = None,
     max_array_length: int | None = None,
     max_array_depth: int | None = None,
@@ -208,7 +209,7 @@ def check(
         raise ValueError("give at least one target")
     policy = resolve_policy(policy)
     settings = ScanSettings(
-        options=RemoteOptions.from_env(max_remote_bytes, timeout),
+        options=RemoteOptions.from_env(max_remote_bytes, timeout, max_tail_bytes=max_tail_bytes),
         limits=Limits(
             **{
                 k: v
@@ -251,6 +252,7 @@ def require_clean(
     verify_blobs: bool = False,
     max_remote_bytes: int | None = None,
     timeout: float | None = None,
+    max_tail_bytes: int | None = None,
     max_string_bytes: int | None = None,
     max_array_length: int | None = None,
     max_array_depth: int | None = None,
@@ -271,6 +273,7 @@ def require_clean(
         verify_blobs=verify_blobs,
         max_remote_bytes=max_remote_bytes,
         timeout=timeout,
+        max_tail_bytes=max_tail_bytes,
         max_string_bytes=max_string_bytes,
         max_array_length=max_array_length,
         max_array_depth=max_array_depth,
