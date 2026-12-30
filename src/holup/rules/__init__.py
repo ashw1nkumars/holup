@@ -5,6 +5,7 @@ from holup.gguf import GGUFFile
 from holup.rules import (
     consistency,
     metadata,
+    payload,
     policy,
     provenance,
     store,
@@ -21,6 +22,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + metadata.RULES
     + consistency.RULES
     + tokenizer.RULES
+    + payload.RULES
     + provenance.RULES
     + store.RULES
     + policy.RULES
