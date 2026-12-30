@@ -30,6 +30,7 @@ from holup.ollama import sha256_file
 from holup.pipeline import (
     Item,
     ScanSettings,
+    check_signing_ready,
     expand,
     fails,
     identify_templates,
@@ -456,6 +457,41 @@ def build_parser() -> argparse.ArgumentParser:
     verify.add_argument("--format", choices=("text", "json"), default="text")
     _add_remote_flags(verify)
 
+    vsig = sub.add_parser(
+        "verify-signature",
+        help="verify an OpenSSF model signing signature for a file or model directory",
+        description="Check a model-signing signature (a Sigstore bundle, by convention "
+        "model.sig) against a public key, trusted certificates or a Sigstore identity, and "
+        "show who signed it and what it covers. Needs the signing extra: pip install "
+        "'holup[signing]'. Exit codes: 0 verified, 1 does not verify or does not match, 2 "
+        "usage error, unreadable signature or missing extra.",
+    )
+    vsig.add_argument("path", help="a local GGUF file or a model directory")
+    vsig.add_argument(
+        "--signature",
+        metavar="FILE",
+        help="the signature file (default: model.sig next to the file or in the directory)",
+    )
+    vsig.add_argument("--public-key", metavar="FILE", help="verify against this PEM public key")
+    vsig.add_argument(
+        "--certificate-chain",
+        action="append",
+        metavar="FILE",
+        help="verify against these trusted PEM certificates (repeat for several)",
+    )
+    vsig.add_argument("--identity", help="Sigstore: the expected signer, for example an e-mail")
+    vsig.add_argument(
+        "--issuer",
+        help="Sigstore: the expected OIDC issuer, for example https://accounts.google.com",
+    )
+    vsig.add_argument(
+        "--trust-config",
+        metavar="FILE",
+        help="Sigstore: a private instance's trust configuration (no public trust root fetch)",
+    )
+    vsig.add_argument("--staging", action="store_true", help="Sigstore: use the staging instance")
+    vsig.add_argument("--format", choices=("text", "json"), default="text")
+
     carve = sub.add_parser(
         "carve",
         help="write the hidden regions of a local file out as inert files",
@@ -604,6 +640,7 @@ def _prepare(
             Severity.parse(fail_on)
         ignore = resolve_ignore(args.ignore_file)
         policy = _load_policy(args)
+        check_signing_ready(policy)
         baseline = load_baseline(baseline_path) if baseline_path else None
         known = resolve_known_bad(getattr(args, "known_bad", None), policy)
     except (ValueError, OSError) as exc:
@@ -1021,6 +1058,54 @@ def _cmd_sanitize(args: argparse.Namespace) -> int:
     return EXIT_FINDINGS if args.dry_run and plan.changed else EXIT_OK
 
 
+def _cmd_verify_signature(args: argparse.Namespace) -> int:
+    from holup import signing
+
+    model = Path(args.path)
+    if not model.exists():
+        report_failure(f"no such file or directory: {printable(args.path, 200)}")
+        return EXIT_USAGE
+    chain = tuple(Path(p) for p in args.certificate_chain or ())
+    trust = signing.Trust(
+        public_key=Path(args.public_key) if args.public_key else None,
+        certificate_chain=chain,
+        identity=args.identity,
+        issuer=args.issuer,
+        trust_config=Path(args.trust_config) if args.trust_config else None,
+        staging=args.staging,
+    )
+    try:
+        trust.check()
+    except ValueError as exc:
+        report_failure(f"{exc} (--public-key, --certificate-chain, or --identity with --issuer)")
+        return EXIT_USAGE
+    sigfile = Path(args.signature) if args.signature else signing.find_signature(model)
+    if sigfile is None or not sigfile.is_file():
+        shown = printable(args.signature or signing.SIGNATURE_NAME, 200)
+        report_failure(f"no signature file found ({shown}); give one with --signature FILE")
+        return EXIT_USAGE
+    for needed in (trust.public_key, trust.trust_config, *trust.certificate_chain):
+        if needed is not None and not needed.is_file():
+            report_failure(f"no such file: {printable(needed.as_posix(), 200)}")
+            return EXIT_USAGE
+    if not signing.available():
+        report_failure(str(signing.SigningUnavailable()))
+        return EXIT_USAGE
+    if trust.needs_network:
+        report_note("Sigstore verification fetches the Sigstore trust root over the network")
+    try:
+        result = signing.verify_model(model, sigfile, trust)
+    except (signing.SigningUnavailable, signing.SignatureFormatError, signing.TrustError) as exc:
+        report_failure(f"{printable(str(sigfile), 200)}: {exc}")
+        return EXIT_USAGE
+    except OSError as exc:
+        report_failure(f"cannot verify: {printable(exc.strerror or str(exc), 300)}")
+        return EXIT_USAGE
+    render = signing.render_json if args.format == "json" else signing.render_text
+    sys.stdout.write(render(result))
+    return signing.exit_code(result)
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     from holup import verify
     from holup.stores import HF_CACHE, OLLAMA
@@ -1296,6 +1381,7 @@ def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -
         "diff": _cmd_diff,
         "bom": _cmd_bom,
         "verify": _cmd_verify,
+        "verify-signature": _cmd_verify_signature,
         "carve": _cmd_carve,
         "sanitize": _cmd_sanitize,
         "stores": _cmd_stores,

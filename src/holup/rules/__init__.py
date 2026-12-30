@@ -9,6 +9,7 @@ from holup.rules import (
     payload,
     policy,
     provenance,
+    signature,
     store,
     structure,
     template,
@@ -26,6 +27,7 @@ ALL_RULES: tuple[Rule, ...] = (
     + payload.RULES
     + provenance.RULES
     + intel.RULES
+    + signature.RULES
     + store.RULES
     + policy.RULES
 )

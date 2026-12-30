@@ -42,6 +42,7 @@ from holup.remote import (
 )
 from holup.rules.intel import FILE_MATCH, REGION_MATCH, TEMPLATE_MATCH
 from holup.rules.template import TEMPLATE_KEY, extract_templates
+from holup.signing import TrustError
 from holup.stores import StoreItem, expand_store, has_gguf_magic, is_store, store_findings
 from holup.textutil import printable
 
@@ -351,6 +352,32 @@ def add_known_bad(
     result.findings.extend(findings)
 
 
+def add_signature(
+    result: ScanResult, path: Path, settings: "ScanSettings", cache: dict[object, object]
+) -> None:
+    """HU811 to HU817 from the `model.sig` beside a local file. Raises OSError when the check
+    could not run (a file or the Sigstore trust root could not be read)."""
+    from holup.signing import scan_findings
+
+    wanted = settings.policy.signature if settings.policy is not None else None
+    trust = wanted.trust if wanted is not None else None
+    findings = scan_findings(path, trust, bool(wanted and wanted.require), cache)
+    if settings.ignore is not None:
+        kept = [f for f in findings if not settings.ignore.suppresses(f, result.path)]
+        result.suppressed += len(findings) - len(kept)
+        findings = kept
+    result.findings.extend(findings)
+
+
+def check_signing_ready(policy: Policy | None) -> None:
+    """Raises SigningUnavailable when the policy asks for verification and the extra is missing,
+    so a scan that cannot check what the policy requires fails instead of passing quietly."""
+    from holup.signing import SigningUnavailable, available
+
+    if policy is not None and policy.signature is not None and not available():
+        raise SigningUnavailable
+
+
 def fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
     """Whether a file has a finding at or above its threshold: --fail-on, else the policy's
     (base, then overrides for the path), else medium."""
@@ -448,6 +475,7 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
     options = settings.options
     hub: dict[tuple[str, str, str], object] = {}
     known_notes: set[str] = set()
+    signature_cache: dict[object, object] = {}
 
     def failing(target: str) -> Say:
         def fail(message: str) -> None:
@@ -482,6 +510,12 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
                 add_offline_provenance(result, settings.ignore, source_repo(item))
             if settings.known_bad is not None and not settings.known_bad.empty:
                 add_known_bad(result, item, settings.known_bad, settings, hub, known_notes)
+            if isinstance(item, Path):
+                try:
+                    add_signature(result, item, settings, signature_cache)
+                except (OSError, TrustError) as exc:
+                    reason = printable(getattr(exc, "strerror", None) or str(exc), 200)
+                    failing(display(item))(f"{printable(result.path, 200)}: signature: {reason}")
             if settings.policy is not None:
                 apply_policy(
                     settings.policy, result, policy_source(item), report, reason, settings.ignore

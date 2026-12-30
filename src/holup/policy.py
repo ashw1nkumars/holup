@@ -29,6 +29,7 @@ from holup.provenance import DIFFERENT, MATCH, ONLY_GGUF, ProvenanceReport, labe
 from holup.remote import human_size
 from holup.rules import ALL_RULES, rule_by_id
 from holup.rules import policy as rules
+from holup.signing import Trust
 from holup.suppress import SuppressedFinding, Suppression
 from holup.textutil import printable
 
@@ -45,10 +46,20 @@ TOP_KEYS = (
     "allow",
     "deny",
     "require",
+    "signature",
 )
 TABLE_KEYS = (*TOP_KEYS, "override")
 LIST_KEYS = ("licenses", "architectures", "quantized-by", "sources", "file-types")
 REQUIRE_KEYS = ("license", "base-model", "source", "provenance", "max-size")
+SIGNATURE_KEYS = (
+    "require",
+    "public-key",
+    "certificate-chain",
+    "identity",
+    "issuer",
+    "trust-config",
+    "staging",
+)
 OVERRIDE_KEYS = ("paths", "fail-on", "severity")
 SUPPRESS_KEYS = ("rule", "path", "reason", "owner", "expires")
 PROVENANCE_MODES = ("match", "known")
@@ -87,6 +98,14 @@ class Require:
 
 
 @dataclass(frozen=True)
+class SignaturePolicy:
+    """What a `model.sig` next to a model is checked against (`[policy.signature]`)."""
+
+    trust: Trust  # paths are already relative to the working directory or absolute
+    require: bool = False  # a file with no signature is a violation (HU816)
+
+
+@dataclass(frozen=True)
 class Override:
     paths: tuple[str, ...]
     fail_on: str | None = None  # a severity label or "none"
@@ -106,6 +125,7 @@ class Policy:
     allow: Lists = field(default_factory=Lists)
     deny: Lists = field(default_factory=Lists)
     require: Require = field(default_factory=Require)
+    signature: SignaturePolicy | None = None
     overrides: tuple[Override, ...] = ()
     suppressions: tuple[Suppression, ...] = ()
 
@@ -344,6 +364,40 @@ def _parse_require(reader: _Reader, value: object, where: str) -> Require:
     return Require(**fields)  # type: ignore[arg-type]
 
 
+def _parse_signature(reader: _Reader, value: object, where: str, base: Path) -> SignaturePolicy:
+    table = reader.table(value, where)
+    reader.keys(table, SIGNATURE_KEYS, where)
+    require = reader.boolean(table["require"], f"{where}.require") if "require" in table else False
+
+    def path(key: str, item: object) -> Path:
+        text = reader.text(item, f"{where}.{key}")
+        return base / text
+
+    fields: dict[str, object] = {}
+    if "public-key" in table:
+        fields["public_key"] = path("public-key", table["public-key"])
+    if "certificate-chain" in table:
+        names = reader.strings(table["certificate-chain"], f"{where}.certificate-chain")
+        if not names:
+            raise reader.error(f"{where}.certificate-chain", "expected at least one file")
+        fields["certificate_chain"] = tuple(base / n for n in names)
+    for key in ("identity", "issuer"):
+        if key in table:
+            fields[key] = reader.text(table[key], f"{where}.{key}")
+    if "trust-config" in table:
+        fields["trust_config"] = path("trust-config", table["trust-config"])
+    if "staging" in table:
+        fields["staging"] = reader.boolean(table["staging"], f"{where}.staging")
+    trust = Trust(**fields)  # type: ignore[arg-type]
+    try:
+        trust.check()
+    except ValueError as exc:
+        raise reader.error(where, str(exc)) from None
+    if (trust.trust_config or trust.staging) and trust.identity is None:
+        raise reader.error(where, "trust-config and staging only apply to a Sigstore identity")
+    return SignaturePolicy(trust, require)
+
+
 def _parse_override(reader: _Reader, value: object, where: str) -> Override:
     table = reader.table(value, where)
     reader.keys(table, OVERRIDE_KEYS, where)
@@ -438,6 +492,8 @@ def parse_policy(
         fields["deny"] = _parse_lists(reader, document["deny"], ".deny", allow=False)
     if "require" in document:
         fields["require"] = _parse_require(reader, document["require"], ".require")
+    if "signature" in document:
+        fields["signature"] = _parse_signature(reader, document["signature"], ".signature", base)
     if "override" in document:
         items = document["override"]
         if not isinstance(items, list):
@@ -820,6 +876,22 @@ def effective_toml(policy: Policy) -> str:
     if need.max_size is not None:
         text = need.max_size_text or str(need.max_size)
         lines.append(f"max-size = {_toml_value(text if not text.isdigit() else need.max_size)}")
+    if policy.signature is not None:
+        sig = policy.signature
+        trust = sig.trust
+        lines += ["", "[policy.signature]", f"require = {_toml_value(sig.require)}"]
+        if trust.public_key:
+            lines.append(f"public-key = {_toml_value(trust.public_key.as_posix())}")
+        if trust.certificate_chain:
+            chain = [p.as_posix() for p in trust.certificate_chain]
+            lines.append(f"certificate-chain = {_toml_value(chain)}")
+        if trust.identity:
+            lines.append(f"identity = {_toml_value(trust.identity)}")
+            lines.append(f"issuer = {_toml_value(trust.issuer)}")
+        if trust.trust_config:
+            lines.append(f"trust-config = {_toml_value(trust.trust_config.as_posix())}")
+        if trust.staging:
+            lines.append("staging = true")
     for override in policy.overrides:
         lines += ["", "[[policy.override]]", f"paths = {_toml_value(list(override.paths))}"]
         if override.fail_on is not None:
@@ -900,6 +972,15 @@ fail-on = "medium"
 # source = false            # the file must have a known hf:// source
 # provenance = "match"      # "match": templates equal the upstream's; "known": an upstream exists
 # max-size = "20G"          # K, M, G, T suffixes, powers of 1024
+
+# Check the `model.sig` (OpenSSF model signing) next to each file (rules HU811 to HU817).
+# Name exactly one way to trust it: a public key, a list of trusted certificates
+# (certificate-chain), or a Sigstore identity with its issuer (identity and issuer). Paths are
+# relative to this file. Needs `pip install 'holup[signing]'`. Sigstore also needs network
+# access for its trust root unless trust-config is given.
+# [policy.signature]
+# require = true            # a file with no model.sig is a violation (HU816)
+# public-key = "keys/publisher.pub"
 
 # Later entries win. paths use .holupignore matching, relative to this file.
 # [[policy.override]]
