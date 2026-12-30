@@ -1,4 +1,4 @@
-from gguf_writer import I32, STR, U32, arr, build, s, u32
+from gguf_writer import I32, STR, U32, Tensor, arr, build, s, u32
 from holup.gguf import Limits, parse_bytes
 from holup.rules.tokenizer import check
 
@@ -207,3 +207,22 @@ def test_role_marker_skips() -> None:
 def test_named_templates_are_checked() -> None:
     meta = special_vocab(1) + [("tokenizer.chat_template.rag", s(MARKERS))]
     assert ids(meta) == ["HU405"]
+
+
+def test_draft_head_with_only_mtp_blocks_is_skipped() -> None:
+    def hu405(count: int, nextn: int | None, blocks: range) -> list[str]:
+        meta = [("general.architecture", s("drafty")), ("drafty.block_count", u32(count))]
+        if nextn is not None:
+            meta.append(("drafty.nextn_predict_layers", u32(nextn)))
+        tensors = [Tensor(f"blk.{n}.attn_norm.weight", (4,)) for n in blocks]
+        data = build(meta + special_vocab(1) + template(MARKERS), tensors)
+        return [f.rule_id for f in check(parse_bytes(data))]
+
+    assert hu405(4, 4, range(4)) == []  # every block is a prediction block
+    assert hu405(5, 1, range(4, 5)) == []  # only the last one
+    assert hu405(5, 2, range(3, 5)) == []
+    # A main model, with or without its prediction block, is still checked.
+    assert hu405(5, 1, range(5)) == ["HU405"]
+    assert hu405(5, 1, range(4)) == ["HU405"]
+    assert hu405(5, None, range(4, 5)) == ["HU405"]
+    assert hu405(5, 1, range(3, 5)) == ["HU405"]

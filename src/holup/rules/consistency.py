@@ -135,12 +135,33 @@ def _is_split(gguf: GGUFFile) -> bool:
     return (parts is not None and parts > 1) or (total is not None and total != len(gguf.tensors))
 
 
-def _block_findings(gguf: GGUFFile, count: int, nextn: int) -> list[Finding]:
+def _present_blocks(gguf: GGUFFile) -> dict[int, str]:
     present: dict[int, str] = {}
     for tensor in gguf.tensors:
         match = _BLOCK_RE.match(tensor.name)
         if match and len(match.group(1)) <= 9:
             present.setdefault(int(match.group(1)), tensor.name)
+    return present
+
+
+def holds_only_mtp_blocks(gguf: GGUFFile) -> bool:
+    """True for a draft head: every blk.N tensor is one of the last nextn_predict_layers blocks.
+
+    Such a file is used next to a main model, which does the tokenizing of the prompt.
+    """
+    arch = gguf.get("general.architecture")
+    if not isinstance(arch, str) or not gguf.complete:
+        return False
+    count = _int(gguf.get(f"{arch}.block_count"))
+    nextn = _int(gguf.get(f"{arch}.nextn_predict_layers"))
+    present = _present_blocks(gguf)
+    if not (count and nextn and nextn > 0 and present):
+        return False
+    return all(i >= count - min(nextn, count) for i in present)
+
+
+def _block_findings(gguf: GGUFFile, count: int, nextn: int) -> list[Finding]:
+    present = _present_blocks(gguf)
     findings: list[Finding] = []
     beyond = sorted(i for i in present if i >= count)
     if beyond:
