@@ -40,6 +40,16 @@ def is_store(target: str) -> bool:
 
 
 @dataclass(frozen=True)
+class HubRef:
+    """Where a Hugging Face cache file came from: the repository, full commit and path."""
+
+    org: str
+    repo: str
+    commit: str
+    path: str
+
+
+@dataclass(frozen=True)
 class StoreItem:
     path: Path | None  # the real file, symlinks resolved; None for a package with no GGUF
     display: str
@@ -49,6 +59,7 @@ class StoreItem:
     role: str = "model"
     digest: str | None = None  # expected SHA-256 (hex) of the content, Ollama only
     package: Package | None = None  # checked once per package, so only on its first item
+    hub: HubRef | None = None  # Hugging Face cache only
 
 
 def has_gguf_magic(path: Path) -> bool:
@@ -276,7 +287,10 @@ def _collect_hf(
                     if not real.is_file() or not (by_name or has_gguf_magic(real)):
                         continue
                     found += 1
-                    items.append(StoreItem(real, display, HF_CACHE, f"{org}/{repo}", _size(real)))
+                    hub = HubRef(org, repo, commit.name, rel)
+                    items.append(
+                        StoreItem(real, display, HF_CACHE, f"{org}/{repo}", _size(real), hub=hub)
+                    )
             with_files += bool(found)
         if with_files > 1:
             main = _main_revision(repo_dir)

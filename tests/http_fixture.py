@@ -1,5 +1,6 @@
 """A local HTTP server for the remote-scan tests: Range support plus deliberately odd behaviour."""
 
+import hashlib
 import json
 import re
 import threading
@@ -28,6 +29,12 @@ class Server:
     raw_api: dict[str, bytes] = field(default_factory=dict)  # "org/repo" -> raw JSON body
     cards: dict[str, bytes] = field(default_factory=dict)  # "org/repo" -> /api/models body
     gated: dict[str, str] = field(default_factory=dict)  # "org/repo" -> token that unlocks it
+    commits: dict[str, str] = field(default_factory=dict)  # "org/repo" -> commit in ?blobs=true
+    not_lfs: set[str] = field(
+        default_factory=set
+    )  # "org/repo/name" files the Hub lists without lfs
+    blobs_status: int | None = None  # fail ?blobs=true listings with this status
+    blob_patch: dict[str, dict] = field(default_factory=dict)  # "org/repo/name" -> entry overrides
     hits: list[Hit] = field(default_factory=list)
     etag_counter: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -101,6 +108,7 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
                     self.headers.get(TOKEN_HEADER),
                 )
             )
+            self.query = parts.query
             self.route(path)
 
         def route(self, path: str) -> None:
@@ -154,8 +162,27 @@ def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
             if files is None:
                 self.send(404, b"{}")
                 return
-            siblings = [{"rfilename": name} for name in files]
-            self.send(200, json.dumps({"siblings": siblings}).encode(), {})
+            if "blobs=true" in self.query and state.blobs_status:
+                self.send(state.blobs_status, b"{}")
+                return
+            if "blobs=true" not in self.query:
+                siblings = [{"rfilename": name} for name in files]
+                self.send(200, json.dumps({"siblings": siblings}).encode(), {})
+                return
+            siblings = [self.blob_entry(org, repo, n, data) for n, data in files.items()]
+            document = {"siblings": siblings}
+            if f"{org}/{repo}" in state.commits:
+                document["sha"] = state.commits[f"{org}/{repo}"]
+            self.send(200, json.dumps(document).encode(), {})
+
+        def blob_entry(self, org: str, repo: str, name: str, data: bytes) -> dict:
+            key = f"{org}/{repo}/{name}"
+            entry: dict = {"rfilename": name, "blobId": "0" * 40, "size": len(data)}
+            if key not in state.not_lfs:
+                digest = hashlib.sha256(data).hexdigest()
+                entry["lfs"] = {"sha256": digest, "size": len(data), "pointerSize": 134}
+            entry.update(state.blob_patch.get(key, {}))
+            return entry
 
         def resolve(self, path: str) -> None:
             org, repo, _, rev, name = path.lstrip("/").split("/", 4)

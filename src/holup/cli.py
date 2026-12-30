@@ -12,10 +12,15 @@ from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
 from holup.gguf import ByteCapReached, GGUFFile, Limits
 from holup.ignore import IgnoreRules, load_ignore
+from holup.ollama import sha256_file
+from holup.progress import Meter
 from holup.remote import (
     HfTarget,
+    HubListing,
     RemoteFile,
     RemoteOptions,
+    display_url,
+    hf_blobs,
     hf_files,
     human_size,
     is_remote,
@@ -93,6 +98,28 @@ def _upstream_target(text: str) -> HfTarget:
     if target.pattern is not None:
         raise argparse.ArgumentTypeError("expected a repository, without a file path")
     return target
+
+
+def _against_target(text: str) -> HfTarget:
+    """hf://ORG/REPO[@REV][/PATH] for --against."""
+    if not text.lower().startswith("hf://"):
+        raise argparse.ArgumentTypeError("expected hf://ORG/REPO[@REVISION][/PATH]")
+    try:
+        target = parse_hf(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    if target.pattern and (set("*?[") & set(target.pattern)):
+        raise argparse.ArgumentTypeError("expected one file path, not a glob")
+    return target
+
+
+def _sha256_arg(text: str) -> str:
+    from holup.verify import parse_sha256
+
+    try:
+        return parse_sha256(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def _add_upstream_flag(parser: argparse.ArgumentParser) -> None:
@@ -193,6 +220,31 @@ def build_parser() -> argparse.ArgumentParser:
         "--diff", action="store_true", help="show the unified diff of changed chat templates"
     )
     _add_remote_flags(diff)
+
+    bom = sub.add_parser("bom", help="write a CycloneDX ML-BOM for GGUF files")
+    bom.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory, URL or store")
+    bom.add_argument("--output", help="write the BOM to this file instead of stdout")
+    bom.add_argument(
+        "--hash",
+        action="store_true",
+        help="hash local and store files in full (hf:// hashes come from the Hub, no download)",
+    )
+    _add_remote_flags(bom)
+
+    verify = sub.add_parser("verify", help="check local files against a published SHA-256")
+    verify.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory or store")
+    expected = verify.add_mutually_exclusive_group()
+    expected.add_argument(
+        "--against",
+        type=_against_target,
+        metavar="hf://ORG/REPO[@REV][/PATH]",
+        help="take the expected SHA-256 and size from the Hugging Face Hub",
+    )
+    expected.add_argument(
+        "--sha256", type=_sha256_arg, metavar="HEX", help="the expected SHA-256 (one file)"
+    )
+    verify.add_argument("--format", choices=("text", "json"), default="text")
+    _add_remote_flags(verify)
 
     stores = sub.add_parser("stores", help="list the local model stores and what they hold")
     stores.add_argument("--format", choices=("text", "json"), default="text")
@@ -297,14 +349,15 @@ def _scan_item(
     options: RemoteOptions,
     verify: bool = False,
     on_hash: Callable[[StoreItem], None] | None = None,
+    header_hash: bool = False,
 ) -> ScanResult:
     if isinstance(item, RemoteFile):
-        return scan_remote(item, options, limits, ignore)
+        return scan_remote(item, options, limits, ignore, header_hash)
     if isinstance(item, StoreItem):
         if item.path is None:
             result = ScanResult(item.display, GGUFFile(size=0, path=item.display))
         else:
-            result = scan_path(item.path, limits)
+            result = scan_path(item.path, limits, header_hash=header_hash)
         result.path = item.display
         result.findings.extend(store_findings(item, verify, on_hash))
         if ignore is not None:
@@ -312,7 +365,7 @@ def _scan_item(
             result.suppressed = len(result.findings) - len(kept)
             result.findings = kept
         return result
-    return scan_path(item, limits, ignore)
+    return scan_path(item, limits, ignore, header_hash)
 
 
 def _scan_error(item: Item, exc: OSError) -> str:
@@ -588,6 +641,216 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     return EXIT_FINDINGS if report.differs else EXIT_OK
 
 
+Listings = dict[tuple[str, str, str], HubListing | None]
+
+
+def _hub_listing(
+    target: HfTarget, options: RemoteOptions, listings: Listings, shown: str
+) -> HubListing | None:
+    """The Hub's file listing for a repository revision, fetched once. None if it failed."""
+    key = (target.org, target.repo, target.revision)
+    if key not in listings:
+        try:
+            listings[key] = hf_blobs(target, options)
+        except OSError as exc:
+            listings[key] = None
+            _report_note(f"{printable(shown, 200)}: no Hub hashes: {printable(str(exc), 200)}")
+    return listings[key]
+
+
+def _hash_with_progress(path: Path, display: str) -> str:
+    meter = Meter(True)
+    meter.begin(display, path.stat().st_size)
+    try:
+        return sha256_file(path, meter.update)
+    finally:
+        meter.end()
+
+
+def _bom_source(
+    item: Item, result: ScanResult, args: argparse.Namespace, options: RemoteOptions, listings
+):
+    from holup.bom import Source
+
+    display = _display(item)
+    sha: str | None = None
+    origin: str | None = None
+    verified: bool | None = None
+    props: list[tuple[str, str]] = []
+    if isinstance(item, RemoteFile):
+        distribution = display_url(item.url)
+        if item.repo is not None and item.path is not None:
+            repo = item.repo
+            props += [("hub-repo", f"{repo.org}/{repo.repo}"), ("hub-revision", repo.revision)]
+            listing = _hub_listing(repo, options, listings, display)
+            info = listing.files.get(item.path) if listing else None
+            if listing and listing.commit:
+                props.append(("hub-commit", listing.commit))
+            if info is not None and info.sha256:
+                if info.size is not None and info.size != result.gguf.size:
+                    _report_note(f"{printable(display, 200)}: the Hub size differs, hash left out")
+                else:
+                    sha, origin = info.sha256, "hub-lfs"
+        elif args.hash:
+            _report_note(f"{printable(display, 200)}: --hash applies to local files only")
+        return Source(
+            display, display.rsplit("/", 1)[-1], distribution, sha, origin, None, tuple(props)
+        )
+    if isinstance(item, StoreItem):
+        name = display.partition("://")[2] or display
+        props.append(("store", item.store))
+        if item.digest:
+            sha, origin, verified = item.digest, "ollama-blob-name", False
+        if args.hash and item.path is not None:
+            actual = _hash_with_progress(item.path, display)
+            if item.digest and actual != item.digest:
+                props.append(("ollama-blob-digest", item.digest))
+                _report_note(f"{printable(display, 200)}: the blob does not match its digest")
+            sha, origin = (actual, "computed") if actual != item.digest else (sha, origin)
+            verified = actual == item.digest if item.digest else None
+            if item.digest is None:
+                origin = "computed"
+        return Source(display, name, None, sha, origin, verified, tuple(props))
+    if args.hash:
+        sha, origin = _hash_with_progress(item, display), "computed"
+    return Source(display, item.name, None, sha, origin)
+
+
+def _cmd_bom(args: argparse.Namespace) -> int:
+    from holup import bom
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    failed = False
+
+    def fail(message: str) -> None:
+        nonlocal failed
+        failed = True
+        _report_failure(message)
+
+    listings: Listings = {}
+    taken: set[str] = set()
+    components: list[dict[str, object]] = []
+    for item in _expand(args.targets, options, True, fail):
+        try:
+            result = _scan_item(item, Limits(), None, options, header_hash=True)
+            if result.gguf.version is None:
+                first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
+                fail(f"{printable(result.path, 200)}: not a GGUF file ({first})")
+                continue
+            source = _bom_source(item, result, args, options, listings)
+        except OSError as exc:
+            fail(_scan_error(item, exc))
+            continue
+        components.append(bom.component(result, source, taken))
+    if not components:
+        if not failed:
+            _report_failure("nothing to describe: no GGUF files found")
+        return EXIT_USAGE
+    text = bom.render(bom.build_bom(components))
+    if args.output:
+        try:
+            Path(args.output).write_text(text, encoding="utf-8")
+        except OSError as exc:
+            print(f"holup: cannot write {args.output}: {exc.strerror or exc}", file=sys.stderr)
+            return EXIT_USAGE
+    else:
+        sys.stdout.write(text)
+    return EXIT_USAGE if failed else EXIT_OK
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    from holup import verify
+    from holup.stores import HF_CACHE, OLLAMA
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    errors: list[str] = []
+
+    def fail(message: str) -> None:
+        errors.append(message)
+        _report_failure(message)
+
+    targets = []
+    for raw in args.targets:
+        if is_remote(raw):
+            fail(f"{printable(raw, 200)}: verify checks local files, download the file first")
+        else:
+            targets.append(raw)
+    items = _expand(targets, options, True, fail)
+    against: HfTarget | None = args.against
+    if (args.sha256 or (against and against.pattern)) and len(items) > 1:
+        fail(
+            f"{'--sha256' if args.sha256 else '--against with a path'} names one file, "
+            f"but {len(items)} files were given"
+        )
+        items = []
+    meter = Meter(args.format == "text")
+    listings: Listings = {}
+    outcomes: list[verify.Outcome] = []
+    for item in items:
+        display = _display(item)
+        path = item if isinstance(item, Path) else item.path
+        try:
+            expect = _expectation(
+                item, display, args, options, listings, verify, (HF_CACHE, OLLAMA)
+            )
+        except verify.Ambiguous as exc:
+            fail(f"{printable(display, 200)}: {exc}")
+            continue
+        if expect is None:
+            fail(
+                f"{printable(display, 200)}: nothing to check it against, "
+                "give --against or --sha256"
+            )
+            continue
+        if path is None:
+            outcomes.append(
+                verify.Outcome(display, verify.UNVERIFIABLE, expect.source, "no file in the store")
+            )
+            continue
+        try:
+            outcomes.append(verify.verify_file(path, display, expect, meter))
+        except OSError as exc:
+            fail(f"cannot read {printable(display, 200)}: {exc.strerror or exc}")
+    if args.format == "json":
+        sys.stdout.write(verify.render_json(outcomes, [printable(e, 400) for e in errors]))
+    else:
+        sys.stdout.write(verify.render_text(outcomes))
+    return verify.exit_code(outcomes, len(errors))
+
+
+def _expectation(item, display, args, options, listings, verify, hub_stores):
+    """What this item should hash to, or None when nothing says so."""
+    if args.sha256:
+        return verify.Expectation("--sha256", args.sha256)
+    base = Path(display).name if isinstance(item, Path) else display.rsplit("/", 1)[-1]
+    if args.against is not None:
+        target = args.against
+        listing = _hub_listing(target, options, listings, target.display())
+        return _hub_pick(listing, target, target.pattern, base, verify)
+    if isinstance(item, StoreItem) and item.store == "ollama":
+        if item.digest is None:
+            return verify.Expectation("Ollama blob digest", None, reason="the package has no blob")
+        return verify.Expectation("the digest in the Ollama blob name", item.digest)
+    if isinstance(item, StoreItem) and item.hub is not None:
+        hub = item.hub
+        target = HfTarget(hub.org, hub.repo, hub.commit, True)
+        listing = _hub_listing(target, options, listings, display)
+        return _hub_pick(listing, target, hub.path, base, verify)
+    return None
+
+
+def _hub_pick(listing, target, path, base, verify):
+    shown = f"hf://{target.org}/{target.repo}"
+    if listing is None:
+        return verify.Expectation(shown, None, reason="the Hub listing could not be fetched")
+    rev = listing.commit or target.revision
+    return verify.hub_expectation(listing, f"{shown}@{rev[:12]}", path, base)
+
+
 def _cmd_stores(args: argparse.Namespace) -> int:
     rows = store_rows(args.by_magic, _report_note)
     if args.format == "json":
@@ -651,6 +914,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "template": _cmd_template,
         "provenance": _cmd_provenance,
         "diff": _cmd_diff,
+        "bom": _cmd_bom,
+        "verify": _cmd_verify,
         "stores": _cmd_stores,
         "rules": _cmd_rules,
     }

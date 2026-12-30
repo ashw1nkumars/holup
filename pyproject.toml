@@ -34,6 +34,7 @@ holup = "holup.cli:main"
 
 [dependency-groups]
 dev = [
+    "jsonschema>=4.18",
     "pytest>=8",
     "pyyaml>=6.0.5",
     "ruff>=0.8",
@@ -73,6 +74,7 @@ replacement = '](https://github.com/ashw1nkumars/holup/blob/main/\1)'
 include = [
     "/src",
     "/tests",
+    "/scripts",
     "/docs/rules.md",
     "/.pre-commit-hooks.yaml",
     "/action.yml",

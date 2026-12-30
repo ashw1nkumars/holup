@@ -48,6 +48,8 @@ holup template model.gguf --show              # chat templates and their finding
 holup provenance model.gguf --diff            # compare the chat template with the upstream model's
 holup diff a.gguf b.gguf                    # what changed between two files
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
+holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
+holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
 ```
 
@@ -192,6 +194,72 @@ holup scan models/ --by-magic                 # also take files without .gguf th
   is refused for that model with exit `2`; the rest of the store is still scanned. The same
   goes for a Hugging Face cache link that leaves its repository folder. Nothing in a store is
   written.
+
+### AI-BOM
+
+Security and compliance teams have to account for the third-party models they run, in a format
+their tools read. `holup bom TARGET...` writes one CycloneDX 1.6 JSON document with a
+`machine-learning-model` component per file. Targets are anything the other commands take:
+files, directories, URLs, `hf://` and store targets.
+
+```
+holup bom model.gguf --output bom.json
+holup bom hf://ORG/REPO/model-Q4_K_M.gguf     # header only, nothing downloaded
+holup bom ollama:// --hash                    # hash every blob in full
+```
+
+- From the header: name (`general.name`, else the file name), version, supplier
+  (`general.organization`), author, publisher (`general.quantized_by`), description, tags, base
+  models as `pedigree.ancestors`, datasets and the architecture in `modelCard`, and external
+  references for the repository, URL, source and base-model URLs. Keys the file does not
+  declare are left out, not guessed.
+- Licenses: `general.license` becomes `license.id` only when it is an SPDX id (matched
+  case-insensitively against the list in the CycloneDX schema, written in the canonical case),
+  otherwise `license.name`. `general.license.link` becomes the license URL.
+- `holup:` properties: architecture, file type and quantization name, size label, parameter
+  count and tensor type counts (from the tensor table), context length, SHA-256 of the default
+  chat template (and of named ones), SHA-256 of the header (the bytes before the tensor data,
+  which identifies the metadata and tensor table without hashing the weights), and finding counts
+  by severity from the offline scan.
+- `hashes`: for `hf://` targets the SHA-256 the Hub publishes for the file (Git LFS), with no
+  download; for local and store files only with `--hash`, which streams the whole file; for
+  Ollama blobs the digest in the blob name, marked `holup:hash-verified=false` until `--hash`
+  confirms it. A plain URL has no hash. The BOM says where each hash came from
+  (`holup:hash-source`).
+- Every string from a file goes into the JSON as escaped data. Exit `0`, or `2` on errors (files
+  that could be read are still described). The tests validate every BOM against the CycloneDX 1.6
+  JSON schema.
+
+A BOM is an inventory, not an assessment. The finding counts come from a header-only scan.
+
+### Verify a download
+
+`holup verify TARGET... (--against hf://ORG/REPO[@REV][/PATH] | --sha256 HEX)` answers the most
+basic supply-chain question: is my copy the file the publisher uploaded?
+
+```
+holup verify model.gguf --against hf://ORG/REPO               # matched by base name
+holup verify model.gguf --against hf://ORG/REPO@REV/sub/model.gguf
+holup verify model.gguf --sha256 91898433...                  # a hash from somewhere else
+holup verify hf-cache://ORG/REPO                              # at each snapshot's commit
+holup verify ollama://llama3.2:1b                             # against the blob digest
+```
+
+- Files are streamed in 1 MiB chunks, with progress and throughput on stderr in text mode.
+- `--against` asks the Hub (`/api/models/ORG/REPO/revision/REV?blobs=true`) for each file's
+  size and LFS SHA-256. Without a PATH the local base name must match exactly one repository
+  file; several matches are an error that lists them. A size that differs from the Hub's is
+  reported as a mismatch before any hashing. Files the Hub stores without LFS publish no SHA-256
+  and are reported as not verifiable.
+- `hf-cache://` checks each snapshot file at that snapshot's commit. `ollama://` checks each
+  GGUF blob against the digest in its name, the same check as `HU504` with `--verify-blobs`.
+  Other stores need `--against` or `--sha256`.
+- Each file is `match`, `mismatch` (with both hashes) or `not verifiable`, followed by a summary.
+  `--format json` prints the same. Exit codes: `0` every file matches, `1` a mismatch, `2` an
+  error, or a file that could not be verified.
+
+A match proves the bytes are the ones the Hub lists now. It does not say the publisher's upload
+is safe, and the Hub hash is only as trustworthy as the Hub and your connection to it.
 
 ### Ignore file
 
