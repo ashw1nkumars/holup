@@ -360,7 +360,7 @@ Two control or user-defined tokens have identical text, so the tokenizer can onl
 
 Severity: low. Category: tokenizer.
 
-The chat template writes role markers of the form <|...|>. Some are control or user-defined tokens, but another is in the vocabulary as an ordinary token, so it is tokenized as plain text and the roles are separated less strongly than the template suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers missing from the vocabulary (tool markers shared between model sizes) are not reported. The template is parsed, never rendered.
+The chat template writes role markers of the form <|...|>. Some are control or user-defined tokens, but another is in the vocabulary as an ordinary token, so it is tokenized as plain text and the roles are separated less strongly than the template suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers missing from the vocabulary (tool markers shared between model sizes) are not reported, and neither are files that hold only multi-token-prediction blocks (draft heads), which never tokenize a prompt. The template is parsed, never rendered.
 
 ## HU113: Chat template differs from the upstream model's
 
