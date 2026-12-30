@@ -8,3 +8,5 @@ __pycache__/
 dist/
 /scratch/
 *.gguf
+site/public/wheel/
+site/src/generated/
