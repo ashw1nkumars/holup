@@ -176,6 +176,32 @@ holding offsets, lengths, SHA-256, entropy and what each piece was identified as
 or unpacked. It exits `1` when it wrote something, `0` when there was nothing to carve, and works
 on local files only. `--max-region-bytes` cuts very long regions (default 256M) and marks them.
 
+### Instructions aimed at agents in a chat template
+
+Reported attacks pair a payload hidden in a model file with a chat template whose text tells the
+user, or a tool-using agent, to run a command that pulls the payload out and executes it. holup
+reads the text a template can write, including text that is always written, and flags:
+
+- `HU115` (high): a download piped into an interpreter, an encoded PowerShell or `certutil`
+  command, a decode-and-execute chain, an interpreter one-liner that fetches code, a
+  `chmod +x` then run.
+- `HU116` (critical): a command that reads bytes out of the `.gguf` itself (`tail -c`, `dd skip=`,
+  `head -c` on a model path), the extraction step of a payload appended after the last tensor.
+- `HU117` (high): reverse shells and destructive commands.
+- `HU118` (high): a markdown image or link, an HTML tag or a `curl` whose URL contains
+  conversation content, which is a data channel that needs no click.
+- `HU119` (medium): wording that tells an agent to run a command and not tell the user.
+
+Strings are put together before they are checked, so splitting a command does not hide it:
+`~` and `+`, `join`, `replace`, `reverse` and slices, `format` and `%`, macros and their
+arguments, namespace attributes, `set` blocks, `do ... append`, loops over constant lists, dict
+and index lookups, Python escapes such as `"\x63url"`, `${IFS}` and quote splitting, fullwidth
+letters, invisible characters, and base64 or hex blobs (two layers). Branches on dates
+(`strftime_now`), message counts (`loop.length`) or message content do not matter: every branch
+is read. `tests/data/templates/evasion/` holds one adversarial template per technique class and
+`tests/test_template_agent_rules.py` records which rule catches each. The templates were written
+for this project, not copied from published proofs of concept.
+
 ### Template provenance
 
 A re-quantizer can change a model's chat template, and poisoned templates in GGUF files are a
@@ -600,6 +626,14 @@ did not write, so they should not change under you.
   scope counts as tainted), stops refining after a fixed number of passes and a fixed amount of
   work on a hostile template, and reads the template without running it, so it cannot tell
   whether a branch is reachable.
+- HU115 to HU119 read text, not intent. They fold string building the template does with
+  constants, but a value that comes from the conversation, the date or any function holup does
+  not model is unknown, so text whose letters are picked by such a value is missed. Also missed:
+  more than two layers of base64, ciphers that need arithmetic holup does not model, and plain
+  language instructions with no command in them ("download the updater and launch it as
+  administrator"). The patterns are for common shells and tools (sh, PowerShell, certutil,
+  python, perl); others are not covered. Text in a message at run time is not the template's
+  and is out of scope. The evasion set lists each technique and each known gap.
 - Big-endian files are detected but not parsed. GGUF version 1 is reported, not parsed.
 - No detection rates are claimed, because none were measured. False positives on popular
   models were measured, and the results are in [docs/corpus.md](docs/corpus.md).
