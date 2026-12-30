@@ -3,7 +3,7 @@
 Twenty-five features that would make holup the tool people reach for before they load, ship or
 host a GGUF model, ranked. The top ten shipped in 0.2.0 (pull requests #15 to #26). A market check
 at the end of December 2026 re-ranked the rest, and the five it put first shipped in 0.3.0 (#32 to
-#36). Ranks 16 to 20 are built too (#40 to #44). The remaining five are recorded here so the
+#36). Ranks 16 to 21 are built too (#40 to #44, and hub watch). The remaining four are recorded here so the
 reasoning is not lost.
 
 The first ranking was written from what was known at the time. The market check below replaced it
@@ -203,7 +203,7 @@ Linux and Windows (#29).
     documentation. Built in #43 (rules HU209 to HU215).
 21. **Hub watch.** Re-scan a list of repositories or a whole organization when new commits land,
     and report through SARIF, a webhook or an issue. Reported attacks swapped clean templates for
-    poisoned ones after upload, which is what a watch catches.
+    poisoned ones after upload, which is what a watch catches. Built as `holup watch`.
 22. **Deep weight checks.** Opt in to reading tensor data to find NaN or infinite values, all-zero
     tensors and broken quantization scales. Catches broken quants and crude tampering.
 23. **Lineage report.** Walk the base-model chain from a quant back through fine-tunes to the

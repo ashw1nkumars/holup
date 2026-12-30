@@ -1,0 +1,87 @@
+# An example scheduled workflow for a repository of your own (not holup's). Copy it to
+# .github/workflows/holup-watch.yml and edit the repository list.
+#
+# What it does: every day it runs `holup watch` on the Hugging Face GGUF repositories you mirror
+# or depend on, keeps the state file in this repository, and opens or updates one issue when a
+# repository changed in a way that matters (a new finding at or above --fail-on) or could not
+# be read. The report is sent nowhere else.
+#
+# Needs a holup release that includes `holup watch`. Pin the version and the actions you use.
+name: holup-watch
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to commit the state file
+  issues: write     # to open or update the issue
+
+concurrency:
+  group: holup-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install holup   # pin a version, for example holup==0.4.0
+
+      - name: Watch
+        id: watch
+        env:
+          # Only needed for gated repositories. holup sends it to the Hub and nowhere else.
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          status=0
+          holup watch \
+            --repos-file watched-repos.txt \
+            --state holup-watch-state.json \
+            --fail-on medium \
+            --format markdown --output holup-watch-report.md || status=$?
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+      # The state file is updated on every run that got far enough to read a repository, even
+      # when something was found, so the same change is not reported twice.
+      - name: Commit the state file
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add holup-watch-state.json
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: update holup watch state"
+            git push
+          fi
+
+      - name: Open or update the issue
+        if: steps.watch.outputs.status != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATUS: ${{ steps.watch.outputs.status }}
+        run: |
+          title="holup watch: a watched Hugging Face repository changed"
+          [ "$STATUS" = "2" ] && title="holup watch: errors while watching Hugging Face repositories"
+          existing=$(gh issue list --state open --label holup-watch --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file holup-watch-report.md
+          else
+            gh label create holup-watch --color BFD4F2 --description "holup watch report" 2>/dev/null || true
+            gh issue create --title "$title" --label holup-watch --body-file holup-watch-report.md
+          fi
+
+      # Exit code 1 (new findings) and 2 (errors) both fail the job, after the issue is filed.
+      - name: Fail when holup found something
+        if: steps.watch.outputs.status != '0'
+        run: exit 1
+
+# Alternative to committing the state file: keep it as an artifact.
+#   - uses: actions/download-artifact@v4   # before "Watch", with continue-on-error: true
+#     with: { name: holup-watch-state }
+#   - uses: actions/upload-artifact@v4     # after "Watch", with if: always()
+#     with: { name: holup-watch-state, path: holup-watch-state.json }
+# An artifact expires (90 days by default), and a run that finds no artifact makes a new baseline.

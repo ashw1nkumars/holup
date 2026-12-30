@@ -6,6 +6,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `holup watch` follows Hugging Face GGUF repositories (`--repo`, `--repos-file`, `--org` with a
+  `--max-repos` guard) against a JSON `--state` file. One Hub API call per repository detects an
+  unchanged repository; for one that moved, only new or changed files are scanned (header bytes
+  only) and the report lists files added and removed, chat templates changed (with the
+  fingerprint view and the template comparison of `holup diff`), and findings new and gone. The
+  first run records a baseline. Formats `text`, `json`, `sarif` and `markdown`; exit `0`, `1`
+  for new findings at or above `--fail-on`, `2` for errors. `--webhook URL` POSTs the JSON report
+  (https only, no redirects, 10 second timeout, never a token). HTTP 429 is retried with backoff.
+  `examples/holup-watch.yml` is a scheduled workflow that commits the state file and opens or
+  updates an issue.
 - `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
   `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
   `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF
