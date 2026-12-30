@@ -149,7 +149,8 @@ def test_tensor_nbytes() -> None:
     assert tensor_nbytes(8, (64, 2)) == 2 * 2 * 34
     assert tensor_nbytes(8, (33, 2)) is None
     assert tensor_nbytes(999, (4,)) is None
-    assert tensor_nbytes(40, (64,)) is None
+    assert tensor_nbytes(40, (64,)) == 36
+    assert tensor_nbytes(37, (32,)) is None
 
 
 def test_random_mutations_never_crash() -> None:

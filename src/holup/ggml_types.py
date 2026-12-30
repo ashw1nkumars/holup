@@ -1,7 +1,10 @@
 """Tensor element types from the GGUF specification (the ggml_type enum).
 
-Block sizes follow ggml's type table. Byte sizes are listed only for types whose layout is
-long established; a missing block or byte size means "unknown", never "zero".
+Block sizes follow ggml's type table (type_traits in ggml/src/ggml.c, block structs in
+ggml-common.h). Types 40 to 42 and 39 are read from llama.cpp master at 2bbde6cd123c; the
+retired types 31 to 33 and 36 come from c202cef16861 (2024-11-28), the last commit that still
+defined them. Types 37 and 38 were only ever enum comments with no layout, so they stay
+unknown. A missing block or byte size means "unknown", never "zero".
 """
 
 from dataclasses import dataclass
@@ -48,12 +51,16 @@ GGML_TYPES: dict[int, GGMLType] = {
     28: _t("F64", 1, 8),
     29: _t("IQ1_M", 256, 56),
     30: _t("BF16", 1, 2),
+    31: _t("Q4_0_4_4", 32, 18),
+    32: _t("Q4_0_4_8", 32, 18),
+    33: _t("Q4_0_8_8", 32, 18),
     34: _t("TQ1_0", 256, 54),
     35: _t("TQ2_0", 256, 66),
+    36: _t("IQ4_NL_4_4", 32, 18),
     39: _t("MXFP4", 32, 17),
-    40: _t("NVFP4", None, None),
-    41: _t("Q1_0", None, None),
-    42: _t("Q2_0", None, None),
+    40: _t("NVFP4", 64, 36),
+    41: _t("Q1_0", 128, 18),
+    42: _t("Q2_0", 64, 18),
     43: _t("F8_E4M3", 1, 1),
 }
 
