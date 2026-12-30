@@ -28,6 +28,12 @@ def test_url_in_unexpected_key_only() -> None:
     assert ids([("general.description", s("see https://example.invalid/a"))]) == ["HU201"]
     assert ids([("general.url", s("https://example.invalid/a"))]) == []
     assert ids([("general.base_model.0.repo_url", s("https://example.invalid/a"))]) == []
+    for kind in ("dataset", "base_model"):
+        for leaf in ("url", "repo_url", "doi"):
+            assert ids([(f"general.{kind}.12.{leaf}", s("https://example.invalid/a"))]) == []
+    assert ids([("general.dataset.0.name", s("https://example.invalid/a"))]) == ["HU201"]
+    assert ids([("general.dataset.url", s("https://example.invalid/a"))]) == ["HU201"]
+    assert ids([("general.dataset.x.url", s("https://example.invalid/a"))]) == ["HU201"]
     assert ids([("general.base_model.0.name", s("https://example.invalid/a"))]) == ["HU201"]
     tags = arr(8, ["fine", "http://example.invalid/x"])
     assert ids([("general.tags", tags)]) == ["HU201"]
