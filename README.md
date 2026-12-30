@@ -1146,7 +1146,7 @@ Unknown rule ids are an error, so a typo cannot quietly turn a check off.
 ```yaml
 repos:
   - repo: https://github.com/ashw1nkumars/holup
-    rev: v0.3.0
+    rev: v0.4.0
     hooks:
       - id: holup
 ```
@@ -1154,7 +1154,7 @@ repos:
 ### GitHub Actions
 
 ```yaml
-- uses: ashw1nkumars/holup@v0.3.0
+- uses: ashw1nkumars/holup@v0.4.0
   with:
     paths: models
     fail-on: medium
