@@ -25,6 +25,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   range), `HU027` (overlap), `HU028` (gaps) and `HU029` (bytes after the last tensor). The
   metadata rules cover `__metadata__` and the payload rules (`HU701` to `HU706`) cover unclaimed
   bytes. `hf://ORG/REPO` now scans `.safetensors` files as well as `.gguf` files.
+- `holup serve` exposes scanning over HTTP for registries and upload pipelines, using only the
+  standard library. `POST /scan/upload` takes a file body (streamed to a temporary file, size
+  limited, deleted afterwards), `POST /scan` takes a path under a `--root` (resolved, with `..` and
+  symlink escapes refused) or, with `--allow-remote`, an `hf://` or public `https://` target.
+  Responses are the documents `scan --format json` and `--format sarif` write; `GET /healthz` and
+  `GET /rules` are there too. It binds to 127.0.0.1, takes a bearer token from `--token-file` or
+  `HOLUP_SERVE_TOKEN` (constant-time comparison), caps concurrent scans (503) and read times, and
+  answers errors with fixed JSON messages. The README has the threat model.
+- A `Dockerfile` for the service: pinned `python:3.12-slim` digest, non-root user, read-only
+  filesystem friendly, `HEALTHCHECK`. No image is published.
 - `holup runtimes` lists the llama.cpp programs (`llama`, `llama-server`, `llama-cli`, `llama-run`,
   `llama-mtmd-cli`) and Ollama found on `PATH` (and in `--search DIR`), reads each version with
   `PROGRAM --version` (5 second timeout, nothing else is ever run) and prints the published GGUF
