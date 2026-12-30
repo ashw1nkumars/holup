@@ -930,3 +930,166 @@ pre {
     font-size: 26px;
   }
 }
+
+/* scanner */
+.scanner {
+  margin-top: var(--space-8);
+}
+
+.scanner .dropzone {
+  min-height: 132px;
+  padding: var(--space-6) var(--space-5);
+}
+
+.dropzone.is-busy {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.dropzone.is-busy input {
+  cursor: progress;
+}
+
+.url-form {
+  margin-top: var(--space-4);
+}
+
+.url-form .field-label {
+  margin-bottom: var(--space-2);
+}
+
+.url-row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.url-input {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--target);
+  padding: 0 var(--space-3);
+  background: transparent;
+  color: var(--text);
+  border: 1px solid var(--desk-hairline-strong);
+  border-radius: var(--radius);
+  font-size: var(--text-xs);
+}
+
+.url-input::placeholder {
+  color: var(--muted);
+}
+
+.url-input:disabled {
+  opacity: 0.6;
+}
+
+.button {
+  flex: none;
+  min-height: var(--target);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-tint);
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: center;
+  transition: background-color var(--dur-fast) ease-out;
+}
+
+.button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.button:disabled {
+  border-color: var(--desk-hairline-strong);
+  background: transparent;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.scan-status {
+  min-height: var(--space-12);
+  display: flex;
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.scan-status p {
+  overflow-wrap: anywhere;
+}
+
+.busy {
+  width: 100%;
+  font-size: var(--text-sm);
+}
+
+.busy p {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--space-2);
+}
+
+.busy-name {
+  color: var(--text);
+}
+
+.busy progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: var(--desk-hairline-strong);
+  overflow: hidden;
+}
+
+.busy progress::-webkit-progress-bar {
+  background: var(--desk-hairline-strong);
+}
+
+.busy progress::-webkit-progress-value {
+  background: var(--accent);
+  transition: width var(--dur-panel) var(--ease-out);
+}
+
+.busy progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+.busy progress:indeterminate {
+  background: linear-gradient(90deg, var(--desk-hairline-strong) 0 30%, var(--accent) 30% 60%, var(--desk-hairline-strong) 60%) 0 0 / 200% 100%;
+  animation: indeterminate 1.4s linear infinite;
+}
+
+@keyframes indeterminate {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .busy progress:indeterminate {
+    animation: none;
+    background: var(--accent);
+    opacity: 0.5;
+  }
+  .busy progress::-webkit-progress-value {
+    transition: none;
+  }
+}
+
+.install-label {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  margin-top: var(--space-8);
+}
+
+.install-label + .install {
+  margin-top: var(--space-2);
+}
+
+.ink-defs {
+  position: absolute;
+}

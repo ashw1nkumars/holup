@@ -1,4 +1,3 @@
-import { DropZone } from "./components/DropZone";
 import { Hero } from "./components/Hero";
 import { Rules } from "./components/Rules";
 import { Usage } from "./components/Usage";
@@ -7,7 +6,7 @@ const REPO = "https://github.com/ashw1nkumars/holup";
 
 function InkFilter() {
   return (
-    <svg width="0" height="0" aria-hidden focusable="false" style={{ position: "absolute" }}>
+    <svg className="ink-defs" width="0" height="0" aria-hidden focusable="false">
       <filter id="ink" x="-5%" y="-8%" width="110%" height="116%">
         <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4" result="grain" />
         <feDisplacementMap in="SourceGraphic" in2="grain" scale="2.4" result="wobble" />
@@ -45,7 +44,6 @@ export function App() {
       <main id="main">
         <div className="wrap" id="top">
           <Hero />
-          <DropZone />
           <Rules />
           <Usage />
         </div>

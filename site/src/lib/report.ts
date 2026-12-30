@@ -146,6 +146,11 @@ export function parseReport(text: string): ParseResult {
   } catch {
     return { ok: false, error: "That file is not JSON." };
   }
+  return parseReportValue(raw);
+}
+
+/** Validate an already parsed report document. Never throws. */
+export function parseReportValue(raw: unknown): ParseResult {
   if (!isRecord(raw) || raw.tool !== "holup" || !Array.isArray(raw.files)) {
     return { ok: false, error: "That JSON is not the output of holup scan --format json." };
   }
