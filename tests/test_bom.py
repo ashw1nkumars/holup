@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -246,6 +247,9 @@ def test_findings_are_counted_by_severity(tmp_path, capsys) -> None:
     assert "tensor data not read" in p["holup:scan-scope"]
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows file names cannot contain control characters"
+)
 def test_hostile_strings_stay_data(tmp_path, capsys) -> None:
     evil = "x\x1b[31mred\x00\u202e\n\u2028end"
     data = build(

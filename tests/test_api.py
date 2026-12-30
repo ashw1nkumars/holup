@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -164,6 +165,12 @@ def test_public_names() -> None:
         holup.nothing_here  # noqa: B018
 
 
+def _windows_env() -> dict[str, str]:
+    """Winsock needs SYSTEMROOT to open a socket."""
+    root = os.environ.get("SYSTEMROOT")
+    return {"SYSTEMROOT": root} if root else {}
+
+
 def test_import_is_cheap_and_http_is_lazy(work, server) -> None:
     server.add_repo("org", "repo", {"a.gguf": valid_model()})
     code = """
@@ -181,7 +188,7 @@ print("done")
         cwd=work,
         capture_output=True,
         text=True,
-        env={"HF_ENDPOINT": server.base, "PATH": ""},
+        env={"HF_ENDPOINT": server.base, "PATH": "", **_windows_env()},
         check=False,
     )
     assert result.returncode == 0, result.stderr

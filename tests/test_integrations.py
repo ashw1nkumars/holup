@@ -1,5 +1,7 @@
 import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -61,11 +63,23 @@ def test_output_flag_writes_a_report_file(tmp_path, capsys) -> None:
     capsys.readouterr()
 
 
+def _bash() -> str:
+    """The bash that runs the action. On Windows that is Git for Windows', not WSL's."""
+    if sys.platform == "win32":
+        git = shutil.which("git")
+        if git:
+            candidate = Path(git).resolve().parent.parent / "bin" / "bash.exe"
+            if candidate.exists():
+                return str(candidate)
+    return "bash"
+
+
 def _run_action_script(tmp_path, **env) -> list[list[str]]:
     """Run the action's scan step with a stub `holup` that records its arguments."""
     action = yaml.safe_load((ROOT / "action.yml").read_text())
     script = next(s["run"] for s in action["runs"]["steps"] if s.get("name") == "Scan")
-    if subprocess.run(["bash", "-c", "type mapfile"], capture_output=True).returncode:
+    bash = _bash()
+    if subprocess.run([bash, "-c", "type mapfile"], capture_output=True).returncode:
         # macOS ships bash 3.2, which has no mapfile; only the one-path case is tested then.
         script = script.replace('mapfile -t paths <<< "$INPUT_PATHS"', 'paths=("$INPUT_PATHS")')
     stub = tmp_path / "bin" / "holup"
@@ -74,7 +88,7 @@ def _run_action_script(tmp_path, **env) -> list[list[str]]:
     stub.chmod(0o755)
     calls = tmp_path / "calls.txt"
     base = {
-        "PATH": f"{stub.parent}:{os.environ['PATH']}",
+        "PATH": f"{stub.parent}{os.pathsep}{os.environ['PATH']}",
         "CALLS": str(calls),
         "INPUT_PATHS": "models",
         "INPUT_FAIL_ON": "",
@@ -82,7 +96,7 @@ def _run_action_script(tmp_path, **env) -> list[list[str]]:
         "INPUT_SARIF_FILE": "",
         "INPUT_POLICY": "",
     }
-    subprocess.run(["bash", "-c", script], env=base | env, check=True)
+    subprocess.run([bash, "-c", script], env=base | env, check=True)
     return [line.split() for line in calls.read_text().splitlines()]
 
 
