@@ -100,6 +100,28 @@ def _upstream_target(text: str) -> HfTarget:
     return target
 
 
+def _against_target(text: str) -> HfTarget:
+    """hf://ORG/REPO[@REV][/PATH] for --against."""
+    if not text.lower().startswith("hf://"):
+        raise argparse.ArgumentTypeError("expected hf://ORG/REPO[@REVISION][/PATH]")
+    try:
+        target = parse_hf(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    if target.pattern and (set("*?[") & set(target.pattern)):
+        raise argparse.ArgumentTypeError("expected one file path, not a glob")
+    return target
+
+
+def _sha256_arg(text: str) -> str:
+    from holup.verify import parse_sha256
+
+    try:
+        return parse_sha256(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def _add_upstream_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--upstream",
@@ -208,6 +230,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="hash local and store files in full (hf:// hashes come from the Hub, no download)",
     )
     _add_remote_flags(bom)
+
+    verify = sub.add_parser("verify", help="check local files against a published SHA-256")
+    verify.add_argument("targets", nargs="+", metavar="TARGET", help="a file, directory or store")
+    expected = verify.add_mutually_exclusive_group()
+    expected.add_argument(
+        "--against",
+        type=_against_target,
+        metavar="hf://ORG/REPO[@REV][/PATH]",
+        help="take the expected SHA-256 and size from the Hugging Face Hub",
+    )
+    expected.add_argument(
+        "--sha256", type=_sha256_arg, metavar="HEX", help="the expected SHA-256 (one file)"
+    )
+    verify.add_argument("--format", choices=("text", "json"), default="text")
+    _add_remote_flags(verify)
 
     stores = sub.add_parser("stores", help="list the local model stores and what they hold")
     stores.add_argument("--format", choices=("text", "json"), default="text")
@@ -723,6 +760,97 @@ def _cmd_bom(args: argparse.Namespace) -> int:
     return EXIT_USAGE if failed else EXIT_OK
 
 
+def _cmd_verify(args: argparse.Namespace) -> int:
+    from holup import verify
+    from holup.stores import HF_CACHE, OLLAMA
+
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    errors: list[str] = []
+
+    def fail(message: str) -> None:
+        errors.append(message)
+        _report_failure(message)
+
+    targets = []
+    for raw in args.targets:
+        if is_remote(raw):
+            fail(f"{printable(raw, 200)}: verify checks local files, download the file first")
+        else:
+            targets.append(raw)
+    items = _expand(targets, options, True, fail)
+    against: HfTarget | None = args.against
+    if (args.sha256 or (against and against.pattern)) and len(items) > 1:
+        fail(
+            f"{'--sha256' if args.sha256 else '--against with a path'} names one file, "
+            f"but {len(items)} files were given"
+        )
+        items = []
+    meter = Meter(args.format == "text")
+    listings: Listings = {}
+    outcomes: list[verify.Outcome] = []
+    for item in items:
+        display = _display(item)
+        path = item if isinstance(item, Path) else item.path
+        try:
+            expect = _expectation(
+                item, display, args, options, listings, verify, (HF_CACHE, OLLAMA)
+            )
+        except verify.Ambiguous as exc:
+            fail(f"{printable(display, 200)}: {exc}")
+            continue
+        if expect is None:
+            fail(
+                f"{printable(display, 200)}: nothing to check it against, "
+                "give --against or --sha256"
+            )
+            continue
+        if path is None:
+            outcomes.append(
+                verify.Outcome(display, verify.UNVERIFIABLE, expect.source, "no file in the store")
+            )
+            continue
+        try:
+            outcomes.append(verify.verify_file(path, display, expect, meter))
+        except OSError as exc:
+            fail(f"cannot read {printable(display, 200)}: {exc.strerror or exc}")
+    if args.format == "json":
+        sys.stdout.write(verify.render_json(outcomes, [printable(e, 400) for e in errors]))
+    else:
+        sys.stdout.write(verify.render_text(outcomes))
+    return verify.exit_code(outcomes, len(errors))
+
+
+def _expectation(item, display, args, options, listings, verify, hub_stores):
+    """What this item should hash to, or None when nothing says so."""
+    if args.sha256:
+        return verify.Expectation("--sha256", args.sha256)
+    base = Path(display).name if isinstance(item, Path) else display.rsplit("/", 1)[-1]
+    if args.against is not None:
+        target = args.against
+        listing = _hub_listing(target, options, listings, target.display())
+        return _hub_pick(listing, target, target.pattern, base, verify)
+    if isinstance(item, StoreItem) and item.store == "ollama":
+        if item.digest is None:
+            return verify.Expectation("Ollama blob digest", None, reason="the package has no blob")
+        return verify.Expectation("the digest in the Ollama blob name", item.digest)
+    if isinstance(item, StoreItem) and item.hub is not None:
+        hub = item.hub
+        target = HfTarget(hub.org, hub.repo, hub.commit, True)
+        listing = _hub_listing(target, options, listings, display)
+        return _hub_pick(listing, target, hub.path, base, verify)
+    return None
+
+
+def _hub_pick(listing, target, path, base, verify):
+    shown = f"hf://{target.org}/{target.repo}"
+    if listing is None:
+        return verify.Expectation(shown, None, reason="the Hub listing could not be fetched")
+    rev = listing.commit or target.revision
+    return verify.hub_expectation(listing, f"{shown}@{rev[:12]}", path, base)
+
+
 def _cmd_stores(args: argparse.Namespace) -> int:
     rows = store_rows(args.by_magic, _report_note)
     if args.format == "json":
@@ -787,6 +915,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "provenance": _cmd_provenance,
         "diff": _cmd_diff,
         "bom": _cmd_bom,
+        "verify": _cmd_verify,
         "stores": _cmd_stores,
         "rules": _cmd_rules,
     }
