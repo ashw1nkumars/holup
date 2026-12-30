@@ -118,7 +118,7 @@ Hugging Face with every finding triaged (#24), and the false-positive fixes that
 Testing against real installs after 0.2.0 found and fixed more: the Hugging Face cache layout that
 huggingface_hub 2.x writes and the one recent llama.cpp writes (#31), tokens saved by
 `hf auth login` and the Hub's reasons for 401 and 403 (#30), and Windows support, now in CI on
-Linux, macOS and Windows (#29).
+Linux and Windows (#29).
 
 ## Details
 
