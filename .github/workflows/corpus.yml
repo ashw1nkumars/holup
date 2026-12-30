@@ -1,0 +1,39 @@
+name: corpus
+
+# Scans the 100 most-downloaded GGUF repositories on Hugging Face (header bytes only) and
+# uploads the findings. It measures false positives on popular models. It commits nothing.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+
+concurrency:
+  group: corpus
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  corpus:
+    if: github.repository == 'ashw1nkumars/holup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --frozen
+      - name: Scan the corpus
+        run: >
+          uv run python scripts/corpus.py --limit 100
+          --output "$RUNNER_TEMP/corpus/results.jsonl"
+          --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: corpus
+          path: ${{ runner.temp }}/corpus/
+          if-no-files-found: error
