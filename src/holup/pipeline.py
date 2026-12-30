@@ -31,6 +31,7 @@ from holup.ollama import sha256_file
 from holup.policy import Policy, apply_policy, apply_suppressions, discover, load_policy
 from holup.provenance import ProvenanceReport, label
 from holup.remote import (
+    MODEL_SUFFIXES,
     HfTarget,
     HubListing,
     RemoteFile,
@@ -45,7 +46,7 @@ from holup.remote import (
 from holup.rules.intel import FILE_MATCH, REGION_MATCH, TEMPLATE_MATCH
 from holup.rules.template import TEMPLATE_KEY, extract_templates
 from holup.signing import TrustError
-from holup.stores import StoreItem, expand_store, has_gguf_magic, is_store, store_findings
+from holup.stores import StoreItem, expand_store, has_model_magic, is_store, store_findings
 from holup.textutil import printable
 
 Item = Path | RemoteFile | StoreItem
@@ -69,7 +70,9 @@ def local_files(raw: str, expand_dirs: bool, by_magic: bool = False) -> Iterator
     if expand_dirs and path.is_dir():
         found = (p for p in path.rglob("*") if p.is_file() and not p.is_symlink())
         yield from sorted(
-            p for p in found if p.suffix.lower() == ".gguf" or (by_magic and has_gguf_magic(p))
+            p
+            for p in found
+            if p.suffix.lower() in MODEL_SUFFIXES or (by_magic and has_model_magic(p))
         )
     else:
         yield path

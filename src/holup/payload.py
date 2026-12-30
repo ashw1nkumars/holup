@@ -574,6 +574,9 @@ def unclaimed_regions(gguf: GGUFFile) -> list[Region]:
         return []
     extents: list[tuple[int, int]] = []
     for t in gguf.tensors:
+        if gguf.format == "safetensors":
+            extents.append((data_start + t.offset, data_start + (t.end or 0)))
+            continue
         nbytes = tensor_nbytes(t.ggml_type, t.dims)
         if nbytes is None:
             return []
