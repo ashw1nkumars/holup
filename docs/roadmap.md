@@ -212,7 +212,7 @@ Linux and Windows (#29).
     already cover safetensors, so this would widen holup more than it would add. Built: header
     reads over range requests, HU021 to HU029, and the metadata and payload rules reused.
 25. **Server mode.** `holup serve` exposes scanning over HTTP for registries and upload pipelines,
-    packaged as a container image.
+    packaged as a container image. Built: `holup serve` and a `Dockerfile` (no image is published).
 
 ## Not planned
 
