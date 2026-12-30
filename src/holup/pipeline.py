@@ -5,7 +5,7 @@ whether any file fails its threshold. Nothing here prints unless a caller hands 
 """
 
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -438,20 +438,38 @@ class Outcome:
     errors: list[ScanError] = field(default_factory=list)
 
 
-def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) -> Outcome:
-    """Scan every target: expand, scan, add provenance and policy findings.
+@dataclass
+class Scanned:
+    """A file scanned but not yet judged: provenance and known-bad are in, policy is not."""
 
-    A target that cannot be resolved or read is an error in the outcome (and goes to `on_error`),
-    never a finding. The other targets are still scanned.
+    item: Item
+    result: ScanResult
+    report: "ProvenanceReport | None" = None
+    reason: str | None = None
+    role: str | None = None  # base, adapter or projector, when the target was named as one
+
+
+def scan_targets(
+    targets: list[str],
+    settings: ScanSettings,
+    on_error: Say = quiet,
+    roles: Mapping[str, str] | None = None,
+) -> tuple[list[Scanned], list[ScanError]]:
+    """Expand and scan every target, adding the provenance and known-bad findings.
+
+    A target that cannot be resolved or read is an error, never a finding. The other targets
+    are still scanned. `roles` says which targets are an adapter or a projector (or the base
+    model they go with), for `finish`.
     """
-    outcome = Outcome()
+    scanned: list[Scanned] = []
+    errors: list[ScanError] = []
     options = settings.options
     hub: dict[tuple[str, str, str], object] = {}
     known_notes: set[str] = set()
 
     def failing(target: str) -> Say:
         def fail(message: str) -> None:
-            outcome.errors.append(ScanError(target, message))
+            errors.append(ScanError(target, message))
             on_error(message)
 
         return fail
@@ -482,14 +500,48 @@ def run_scan(targets: list[str], settings: ScanSettings, on_error: Say = quiet) 
                 add_offline_provenance(result, settings.ignore, source_repo(item))
             if settings.known_bad is not None and not settings.known_bad.empty:
                 add_known_bad(result, item, settings.known_bad, settings, hub, known_notes)
-            if settings.policy is not None:
-                apply_policy(
-                    settings.policy, result, policy_source(item), report, reason, settings.ignore
-                )
-                apply_suppressions(settings.policy, result, settings.today)
-            outcome.results.append(result)
+            scanned.append(Scanned(item, result, report, reason, (roles or {}).get(raw)))
     for message in sorted(known_notes):
         settings.note(message)
+    return scanned, errors
+
+
+def finish(scanned: list[Scanned], settings: ScanSettings) -> list[ScanResult]:
+    """Pair adapters and projectors with their base model, then apply the policy and the
+    baseline. Returns the results."""
+    if any(s.role for s in scanned):
+        from holup.pairing import apply_pairs
+
+        apply_pairs(scanned, settings.ignore, settings.note)
+    results: list[ScanResult] = []
+    for entry in scanned:
+        if settings.policy is not None:
+            apply_policy(
+                settings.policy,
+                entry.result,
+                policy_source(entry.item),
+                entry.report,
+                entry.reason,
+                settings.ignore,
+            )
+            apply_suppressions(settings.policy, entry.result, settings.today)
+        results.append(entry.result)
     if settings.baseline is not None:
-        apply_baseline(settings.baseline, outcome.results)
-    return outcome
+        apply_baseline(settings.baseline, results)
+    return results
+
+
+def run_scan(
+    targets: list[str],
+    settings: ScanSettings,
+    on_error: Say = quiet,
+    roles: Mapping[str, str] | None = None,
+) -> Outcome:
+    """Scan every target: expand, scan, add provenance and policy findings.
+
+    A target that cannot be resolved or read is an error in the outcome (and goes to `on_error`),
+    never a finding. The other targets are still scanned. With `roles`, naming the base model
+    and the adapters and projectors that go with it, the pairs are checked as well.
+    """
+    scanned, errors = scan_targets(targets, settings, on_error, roles)
+    return Outcome(finish(scanned, settings), errors)

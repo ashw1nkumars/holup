@@ -10,11 +10,12 @@ import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from holup.api import Report
-from holup.pipeline import Outcome, ScanSettings, quiet, run_scan
+from holup.pairing import BASE, LORA, MMPROJ
+from holup.pipeline import Outcome, Scanned, ScanSettings, finish, quiet, scan_targets
 from holup.remote import hf_files, is_remote, parse_hf
 from holup.report import render_text
 from holup.stores import expand_store, is_store
@@ -74,6 +75,7 @@ class Found:
     spec: str
     source: str
     fallback: str | None = None  # an hf:// repository: scan its first .gguf if `spec` matches none
+    role: str | None = None  # base, adapter or projector, for the checks that need two files
 
 
 @dataclass
@@ -88,6 +90,25 @@ def _quant_glob(quant: str) -> str:
     shard suffix) or the extension, so Q6_K does not also take Q6_K_XL."""
     folded = "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in quant)
     return f"*{folded}[-.]*gguf"
+
+
+def _role(flag: str) -> str | None:
+    """What a model flag's file is for the pair checks."""
+    if flag in ("-m", "--model", "-mu", "--model-url"):
+        return BASE
+    if flag in ("-mm", "--mmproj", "-mmu", "--mmproj-url"):
+        return MMPROJ
+    if flag in ("--lora", "--lora-scaled"):
+        return LORA
+    return None
+
+
+_VAR_ROLES = {
+    "LLAMA_ARG_MODEL": BASE,
+    "LLAMA_ARG_MODEL_URL": BASE,
+    "LLAMA_ARG_MMPROJ": MMPROJ,
+    "LLAMA_ARG_MMPROJ_URL": MMPROJ,
+}
 
 
 def _hf_target(repo: str, file: str | None) -> Found | None:
@@ -114,12 +135,14 @@ def _looks_remote(value: str) -> bool:
     return is_remote(value) or value.lower().startswith("hf://") or is_store(value)
 
 
-def _local_or_remote(value: str, source: str, out: Discovery, certain: bool) -> None:
+def _local_or_remote(
+    value: str, source: str, out: Discovery, certain: bool, role: str | None = None
+) -> None:
     """Add a path or URL. A local path that is not there is skipped: nothing can load it."""
     if not value:
         return
     if _looks_remote(value) or Path(value).exists():
-        out.targets.append(Found(value, source))
+        out.targets.append(Found(value, source, role=role))
     elif certain or value.lower().endswith(".gguf"):
         out.notes.append(f"{printable(value, 200)} ({source}) does not exist, so nothing to scan")
 
@@ -209,23 +232,23 @@ def discover(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Disco
         if found is None:
             out.unscannable.append(f"-hf {printable(repo, 100)}: not ORG/REPO[:QUANT]")
         else:
-            out.targets.append(found)
+            out.targets.append(replace(found, role=BASE))
     return out
 
 
 def _flag_value(name: str, value: str, out: Discovery, hf_repos: list[str]) -> None:
     if name in PATH_FLAGS or name in URL_FLAGS:
-        _local_or_remote(value, name, out, certain=False)
+        _local_or_remote(value, name, out, certain=False, role=_role(name))
     elif name in LIST_FLAGS:
         for item in value.split(","):
-            _local_or_remote(_without_scale(item, name), name, out, certain=False)
+            _local_or_remote(_without_scale(item, name), name, out, False, _role(name))
     elif name in HF_FLAGS:
         if HF_FLAGS[name] is None:
             found = _hf_target(value, None)
             if found is None:
                 out.unscannable.append(f"{name} {printable(value, 100)}: not ORG/REPO[:QUANT]")
             else:
-                out.targets.append(Found(found.spec, name, found.fallback))
+                out.targets.append(Found(found.spec, name, found.fallback))  # a draft: no role
         else:
             hf_repos.append(value)
 
@@ -247,7 +270,7 @@ def _from_environment(
         "LLAMA_ARG_MMPROJ_URL",
     ):
         if var not in seen and env.get(var):
-            _local_or_remote(env[var], var, out, certain=False)
+            _local_or_remote(env[var], var, out, certain=False, role=_VAR_ROLES[var])
     if "LLAMA_ARG_HF_REPO" not in seen and env.get("LLAMA_ARG_HF_REPO"):
         hf_repos.append(env["LLAMA_ARG_HF_REPO"])
 
@@ -269,25 +292,26 @@ def execute_command(argv: list[str]) -> int:
 
 
 def _scan(found: list[Found], settings: ScanSettings, say: Callable[[str], None]) -> Outcome:
-    merged = Outcome()
+    scanned: list[Scanned] = []
+    errors = []
     for item in found:
-        outcome = run_scan([item.spec], settings)
-        if (
-            item.fallback
-            and outcome.errors
-            and any("no files match" in e.message for e in outcome.errors)
-        ):
+        roles = {item.spec: item.role} if item.role else None
+        got, failed = scan_targets([item.spec], settings, roles=roles)
+        if item.fallback and failed and any("no files match" in e.message for e in failed):
             try:
                 files = hf_files(parse_hf(item.fallback), settings.options)
             except (ValueError, OSError):
                 files = []
             if files:
-                outcome = run_scan([files[0].display], settings)
-        merged.results += outcome.results
-        merged.errors += outcome.errors
-        for error in outcome.errors:
+                shown = files[0].display
+                got, failed = scan_targets(
+                    [shown], settings, roles={shown: item.role} if item.role else None
+                )
+        scanned += got
+        errors += failed
+        for error in failed:
             say(error.message)
-    return merged
+    return Outcome(finish(scanned, settings), errors)
 
 
 def run_guard(
