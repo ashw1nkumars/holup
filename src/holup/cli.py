@@ -470,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
     vsig.add_argument(
         "--signature",
         metavar="FILE",
-        help="the signature file (default: model.sig next to the file or in the directory)",
+        help="the signature file (default: NAME.sig or model.sig beside a file or in a directory)",
     )
     vsig.add_argument("--public-key", metavar="FILE", help="verify against this PEM public key")
     vsig.add_argument(
@@ -478,6 +478,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="FILE",
         help="verify against these trusted PEM certificates (repeat for several)",
+    )
+    vsig.add_argument(
+        "--ca-roots",
+        action="store_true",
+        help="verify a certificate signature against the CA roots that ship with certifi",
     )
     vsig.add_argument("--identity", help="Sigstore: the expected signer, for example an e-mail")
     vsig.add_argument(
@@ -1069,6 +1074,7 @@ def _cmd_verify_signature(args: argparse.Namespace) -> int:
     trust = signing.Trust(
         public_key=Path(args.public_key) if args.public_key else None,
         certificate_chain=chain,
+        ca_roots=args.ca_roots,
         identity=args.identity,
         issuer=args.issuer,
         trust_config=Path(args.trust_config) if args.trust_config else None,
@@ -1077,11 +1083,13 @@ def _cmd_verify_signature(args: argparse.Namespace) -> int:
     try:
         trust.check()
     except ValueError as exc:
-        report_failure(f"{exc} (--public-key, --certificate-chain, or --identity with --issuer)")
+        report_failure(
+            f"{exc} (--public-key, --certificate-chain or --ca-roots, or --identity with --issuer)"
+        )
         return EXIT_USAGE
     sigfile = Path(args.signature) if args.signature else signing.find_signature(model)
     if sigfile is None or not sigfile.is_file():
-        shown = printable(args.signature or signing.SIGNATURE_NAME, 200)
+        shown = printable(args.signature or " or ".join(signing.signature_names(model)), 200)
         report_failure(f"no signature file found ({shown}); give one with --signature FILE")
         return EXIT_USAGE
     for needed in (trust.public_key, trust.trust_config, *trust.certificate_chain):

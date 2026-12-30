@@ -55,6 +55,7 @@ SIGNATURE_KEYS = (
     "require",
     "public-key",
     "certificate-chain",
+    "ca-roots",
     "identity",
     "issuer",
     "trust-config",
@@ -381,6 +382,8 @@ def _parse_signature(reader: _Reader, value: object, where: str, base: Path) -> 
         if not names:
             raise reader.error(f"{where}.certificate-chain", "expected at least one file")
         fields["certificate_chain"] = tuple(base / n for n in names)
+    if "ca-roots" in table:
+        fields["ca_roots"] = reader.boolean(table["ca-roots"], f"{where}.ca-roots")
     for key in ("identity", "issuer"):
         if key in table:
             fields[key] = reader.text(table[key], f"{where}.{key}")
@@ -885,6 +888,8 @@ def effective_toml(policy: Policy) -> str:
         if trust.certificate_chain:
             chain = [p.as_posix() for p in trust.certificate_chain]
             lines.append(f"certificate-chain = {_toml_value(chain)}")
+        if trust.ca_roots:
+            lines.append("ca-roots = true")
         if trust.identity:
             lines.append(f"identity = {_toml_value(trust.identity)}")
             lines.append(f"issuer = {_toml_value(trust.issuer)}")

@@ -460,16 +460,18 @@ these bytes, not whether they equal a published hash) and takes a signer to trus
 
 ```
 holup verify-signature model.gguf --public-key publisher.pub
-holup verify-signature model-dir/ --certificate-chain ca.pem
+holup verify-signature model-dir/ --certificate-chain ca.pem   # or --ca-roots for a public CA
 holup verify-signature model-dir/ --identity release@example.com --issuer https://accounts.google.com
 ```
 
-- `PATH` is one GGUF file or a model directory. The signature is `model.sig` next to the file or
-  inside the directory unless `--signature` names another. A signature made for a directory covers
-  exactly the files it lists, so checking one file of such a model hashes the whole directory.
+- `PATH` is one GGUF file or a model directory. The signature is `NAME.sig` (the file name without
+  `.gguf`) or `model.sig` next to a file, or `model.sig` inside a directory, unless `--signature`
+  names another. A signature made for a directory covers exactly the files it lists, so checking
+  one file of such a model hashes the whole directory.
 - `--public-key` takes a PEM public key (the key signing is `model-signing sign key`).
   `--certificate-chain` takes the PEM certificates to trust, checked against the signature's
-  certificate (`model-signing sign certificate`). `--identity` with `--issuer` verifies a keyless
+  certificate (`model-signing sign certificate`); `--ca-roots` trusts the public CA roots that
+  ship with `certifi` instead. `--identity` with `--issuer` verifies a keyless
   Sigstore signature: the certificate must name that signer and issuer, and the signature must be
   in the transparency log. Exactly one method is used per run.
 - Key and certificate checks are fully offline. Sigstore verification fetches the Sigstore trust
@@ -485,14 +487,15 @@ holup verify-signature model-dir/ --identity release@example.com --issuer https:
   when a signature is checked, and `holup scan` does not need it unless the policy asks for
   verification.
 
-`holup scan` also looks for the conventional `model.sig` next to each local GGUF file (the name
-every `model-signing` example uses). With no policy it only reads the signature and reports it
+`holup scan` also looks for a signature next to each local GGUF file: `NAME.sig` (how IBM's Granite
+repositories name theirs) or `model.sig` (the name every `model-signing` example uses). With no policy it only reads the signature and reports it
 as not checked (`HU815`), because nothing says whom to trust. A policy names the signer:
 
 ```toml
 [policy.signature]
-public-key = "keys/publisher.pub"   # or certificate-chain = ["ca.pem"], or identity + issuer
-require = true                      # a file with no model.sig is a violation (HU816)
+public-key = "keys/publisher.pub"   # or certificate-chain = ["ca.pem"], ca-roots = true,
+                                    # or identity + issuer (exactly one)
+require = true                      # a file with no signature is a violation (HU816)
 ```
 
 Then a valid signature is `HU811` (info), a signature from anyone else or an altered one is
@@ -503,8 +506,9 @@ extra installed is an error (exit `2`), not a pass. Remote (`hf://`) and store t
 checked, because the signature has to sit beside the file.
 
 A valid signature proves the bytes are what the signer signed. It does not say the signer is
-trustworthy or the model is safe. As of this release holup found no popular GGUF publisher on
-Hugging Face shipping these signatures (see the roadmap), so most files will have none.
+trustworthy or the model is safe. Few publishers sign: in a check of the most downloaded GGUF
+repositories of 14 popular Hugging Face accounts, only `ibm-granite` shipped signatures (see the
+roadmap), so most files will have none.
 
 ### Write a cleaned copy
 

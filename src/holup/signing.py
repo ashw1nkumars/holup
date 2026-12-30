@@ -17,6 +17,7 @@ import contextlib
 import io
 import json
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -207,6 +208,8 @@ def certificate_identity(der: bytes) -> tuple[str | None, str | None, str]:
             *san.get_values_for_type(x509.UniformResourceIdentifier),
         ]
         identity = names[0] if names else None
+    if identity is None and cert.subject.rfc4514_string():
+        identity = cert.subject.rfc4514_string()  # a code-signing certificate names a subject
     issuer = None
     for oid in (_OIDC_ISSUER_V2, _OIDC_ISSUER_V1):
         with contextlib.suppress(x509.ExtensionNotFound):
@@ -216,12 +219,8 @@ def certificate_identity(der: bytes) -> tuple[str | None, str | None, str]:
                 raw = raw[2:]  # a DER UTF8String
             issuer = raw.decode("utf-8", "replace")
             break
-    subject = cert.subject.rfc4514_string() or "no subject"
-    return (
-        identity,
-        issuer,
-        f"certificate for {subject}, valid {cert.not_valid_before_utc:%Y-%m-%d}",
-    )
+    start, end = cert.not_valid_before_utc, cert.not_valid_after_utc
+    return identity, issuer, f"a certificate valid {start:%Y-%m-%d} to {end:%Y-%m-%d}"
 
 
 # ---------------------------------------------------------------------------------------------
@@ -234,6 +233,7 @@ class Trust:
 
     public_key: Path | None = None
     certificate_chain: tuple[Path, ...] = ()
+    ca_roots: bool = False  # trust the CA roots that ship with certifi (Mozilla's list)
     identity: str | None = None
     issuer: str | None = None
     trust_config: Path | None = None
@@ -243,13 +243,13 @@ class Trust:
         """Raises ValueError when the combination makes no sense."""
         chosen = [
             bool(self.public_key),
-            bool(self.certificate_chain),
+            bool(self.certificate_chain) or self.ca_roots,
             bool(self.identity or self.issuer),
         ]
         if sum(chosen) != 1:
             raise ValueError(
-                "give exactly one of a public key, a certificate chain, or a Sigstore identity "
-                "with its issuer"
+                "give exactly one of a public key, trusted certificates (or the CA roots), or a "
+                "Sigstore identity with its issuer"
             )
         if bool(self.identity) != bool(self.issuer):
             raise ValueError("a Sigstore identity needs its issuer too, and the other way round")
@@ -258,7 +258,7 @@ class Trust:
     def kind(self) -> str:
         if self.public_key:
             return KEY
-        return CERTIFICATE if self.certificate_chain else SIGSTORE
+        return CERTIFICATE if self.certificate_chain or self.ca_roots else SIGSTORE
 
     @property
     def needs_network(self) -> bool:
@@ -330,7 +330,7 @@ def _verifier(lib, trust: Trust):
     config = lib.verifying.Config()
     if trust.public_key:
         return config.use_elliptic_key_verifier(public_key=trust.public_key)
-    if trust.certificate_chain:
+    if trust.certificate_chain or trust.ca_roots:
         return config.use_certificate_verifier(certificate_chain=list(trust.certificate_chain))
     return config.use_sigstore_verifier(
         identity=trust.identity or "",
@@ -340,7 +340,8 @@ def _verifier(lib, trust: Trust):
     )
 
 
-_DIGEST = re.compile(r"Digest\(algorithm='(\w+)', digest_value=(b'(?:[^'\\]|\\.)*')\)")
+_BYTES = r"""b(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""  # repr() picks either quote
+_DIGEST = re.compile(rf"Digest\(algorithm='(\w+)', digest_value=({_BYTES})\)")
 
 
 def _differences(message: str) -> list[str]:
@@ -443,7 +444,10 @@ def verify_model(model: Path, signature: Path, trust: Trust, cache: dict | None 
         status, detail, differs = cache[key]
     else:
         try:
-            verifier = _verifier(lib, trust)
+            with warnings.catch_warnings():
+                # certifi's bundle holds a root with a non-positive serial number
+                warnings.filterwarnings("ignore", message="Parsed a serial number")
+                verifier = _verifier(lib, trust)
         except (ValueError, TypeError) as exc:
             raise TrustError(f"cannot use the {trust.kind} given: {_explain(exc)}") from None
         config = verifier.set_hashing_config(_hashing_config(lib, bundle, signature, target))
@@ -473,6 +477,8 @@ def verify_model(model: Path, signature: Path, trust: Trust, cache: dict | None 
 def describe_trust(trust: Trust) -> str:
     if trust.public_key:
         return f"public key {printable(trust.public_key.as_posix(), 200)}"
+    if trust.ca_roots:
+        return "the CA roots that ship with certifi"
     if trust.certificate_chain:
         names = ", ".join(printable(p.as_posix(), 120) for p in trust.certificate_chain)
         return f"certificates {names}"
@@ -487,11 +493,25 @@ def _listing(names: list[str], limit: int = 4) -> str:
     return f"{len(names)} {noun} ({shown}{more})"
 
 
+def signature_names(model: Path) -> list[str]:
+    """Where a signature for `model` is looked for, best match first: `NAME.sig` (the file name
+    without `.gguf`, how IBM Granite's GGUF repositories name them) and then the `model.sig` that
+    the model-signing documentation uses. A directory has only `model.sig`."""
+    if model.is_dir():
+        return [SIGNATURE_NAME]
+    stem = model.name[: -len(".gguf")] if model.name.lower().endswith(".gguf") else model.name
+    names = [f"{stem}.sig", SIGNATURE_NAME]
+    return list(dict.fromkeys(names))
+
+
 def find_signature(model: Path) -> Path | None:
-    """The conventional `model.sig` beside a model file, or inside a model directory."""
+    """The signature file beside a model file, or inside a model directory."""
     folder = model if model.is_dir() else model.parent
-    candidate = folder / SIGNATURE_NAME
-    return candidate if candidate.is_file() else None
+    for name in signature_names(model):
+        candidate = folder / name
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 # ---------------------------------------------------------------------------------------------
@@ -576,11 +596,12 @@ def scan_findings(
     if found is None:
         if not require:
             return []
-        return [rules.MISSING.finding(f"no {SIGNATURE_NAME} next to this file", None)]
+        names = " or ".join(signature_names(path))
+        return [rules.MISSING.finding(f"no {names} next to this file")]
     try:
         bundle = read_bundle(found)
     except SignatureFormatError as exc:
-        return [rules.UNREADABLE.finding(f"{SIGNATURE_NAME}: {exc}")]
+        return [rules.UNREADABLE.finding(f"{found.name}: {exc}")]
     if trust is None:
         claim = ""
         if bundle.certificate is not None:
@@ -589,7 +610,7 @@ def scan_findings(
         elif bundle.key_hint is not None:
             claim = f", key sha256:{bundle.key_hint[:16]}"
         message = (
-            f"{SIGNATURE_NAME} is next to this file ({bundle.method}{claim}, "
+            f"{found.name} is next to this file ({bundle.method}{claim}, "
             f"{_listing(bundle.files)}) but nothing was given to check it against; add "
             "[policy.signature] or run holup verify-signature"
         )
@@ -605,7 +626,7 @@ def _from_result(result: Result, path: Path) -> list[Finding]:
         return [rules.VERIFIED.finding(message)]
     detail = printable(result.detail or "", 400)
     if result.status == INVALID:
-        message = f"{SIGNATURE_NAME} does not verify against {result.trust}: {detail}"
+        message = f"{Path(result.signature).name} does not verify against {result.trust}: {detail}"
         return [rules.INVALID.finding(message)]
     if result.status == MISMATCH and path.name in result.differs:
         message = f"the file is not what {who} signed: {detail}"

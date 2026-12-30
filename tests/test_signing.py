@@ -214,6 +214,7 @@ def test_the_policy_signature_table_is_validated(tmp_path: Path):
     sigstore = load('identity = "a@b.c"\nissuer = "https://accounts.google.com"\nstaging = true\n')
     assert sigstore.signature.trust.kind == signing.SIGSTORE and sigstore.signature.trust.staging
     assert load('certificate-chain = ["ca.pem"]\n').signature.trust.kind == signing.CERTIFICATE
+    assert load("ca-roots = true\n").signature.trust.ca_roots
     for body, fragment in (
         ("require = true\n", "exactly one of"),
         ('public-key = "a"\nidentity = "x"\nissuer = "y"\n', "exactly one of"),
@@ -222,6 +223,8 @@ def test_the_policy_signature_table_is_validated(tmp_path: Path):
         ('public-kee = "a"\n', "did you mean 'public-key'"),
         ("public-key = 3\n", "non-empty string"),
         ("certificate-chain = []\n", "at least one"),
+        ('ca-roots = true\npublic-key = "a"\n', "exactly one of"),
+        ('ca-roots = "yes"\n', "true or false"),
     ):
         with pytest.raises(PolicyError, match=fragment):
             load(body)
@@ -712,3 +715,55 @@ def test_a_required_signature_is_satisfied_by_a_valid_one(signed_file: Path, key
     unsigned.write_bytes(model_bytes("unsigned"))
     code, findings = scan(capsys, "--policy", policy, str(unsigned))
     assert code == EXIT_FINDINGS and [f["rule_id"] for f in findings] == ["HU816"]
+
+
+def test_a_signature_is_found_by_the_model_name_or_by_the_conventional_name(
+    signed_file: Path, keys: Keys, tmp_path: Path, capsys
+):
+    """IBM's GGUF repositories ship NAME.sig beside each NAME.gguf; the docs use model.sig."""
+    folder = signed_file.parent
+    assert signing.signature_names(signed_file) == ["m.sig", "model.sig"]
+    assert signing.signature_names(folder) == ["model.sig"]
+    assert signing.find_signature(signed_file) == folder / "model.sig"
+    (folder / "model.sig").rename(folder / "m.sig")
+    assert signing.find_signature(signed_file) == folder / "m.sig"
+    (folder / "model.sig").write_text("a directory signature that is not for this file")
+    assert signing.find_signature(signed_file) == folder / "m.sig"  # the closer match wins
+    policy = write_policy(folder, f'public-key = "{keys.public.as_posix()}"\n')
+    code, findings = scan(capsys, "--policy", policy, str(signed_file))
+    assert code == EXIT_OK and [f["rule_id"] for f in findings] == ["HU811"]
+
+
+def test_the_ca_roots_do_not_vouch_for_a_private_ca(lib, signed_file: Path, tmp_path: Path, capsys):
+    chain = make_chain(tmp_path, "private")
+    sig = signed_file.parent / "cert.sig"
+    lib.signing.Config().use_certificate_signer(
+        private_key=chain["leaf-key"],
+        signing_certificate=chain["leaf"],
+        certificate_chain=[chain["ca"]],
+    ).sign(signed_file, sig)
+    code, out, _ = run(
+        capsys,
+        *("verify-signature", str(signed_file), "--signature", str(sig), "--ca-roots"),
+        *("--format", "json"),
+    )
+    report = json.loads(out)
+    assert code == EXIT_FINDINGS and report["status"] == "invalid"
+    assert report["checked_against"] == "the CA roots that ship with certifi"
+
+
+@pytest.mark.parametrize("raw", [bytes(range(32)), b"it's a \"quote\" \\ and ' more", bytes(32)])
+def test_the_librarys_digest_reprs_become_algorithm_and_hex(raw: bytes):
+    """Version 1.1 formats digests as Python reprs inside a list repr; bytes with quotes change
+    which quote repr() uses."""
+
+    def digest(value: bytes) -> str:
+        return f"Digest(algorithm='sha256', digest_value={value!r})"
+
+    other = raw[::-1] or b"x"
+    item = f"Hash mismatch for 'a.gguf': Expected '{digest(raw)}', Actual '{digest(other)}'"
+    found = signing._differences(f"Signature mismatch: {[item, 'Extra files found']!r}")
+    assert found == [
+        f"Hash mismatch for 'a.gguf': Expected 'sha256:{raw.hex()}', Actual 'sha256:{other.hex()}'",
+        "Extra files found",
+    ]

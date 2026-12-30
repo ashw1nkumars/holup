@@ -1,6 +1,6 @@
 """Rules for OpenSSF model signing signatures (see `holup.signing`).
 
-They fire only for local files that have a `model.sig` beside them, or when the policy says a
+They fire only for local files that have a signature file beside them, or when the policy says a
 signature is required, so they are not part of `CHECKS`.
 """
 
@@ -59,16 +59,17 @@ MISSING = Rule(
     "Required signature is missing",
     Severity.HIGH,
     CAT,
-    "The policy requires a signature (`signature.require`) and there is no `model.sig` next to "
-    "this file. A file without a signature cannot be tied to a publisher.",
+    "The policy requires a signature (`signature.require`) and there is no `NAME.sig` or "
+    "`model.sig` next to this file. A file without a signature cannot be tied to a publisher.",
 )
 UNREADABLE = Rule(
     "HU817",
     "Signature file cannot be read",
     Severity.MEDIUM,
     CAT,
-    "A `model.sig` is next to the model but it is not a model-signing signature holup can "
-    "read (not a Sigstore bundle, an unsupported predicate version, or damaged). It was "
+    "A signature file (`NAME.sig` or `model.sig`) is next to the model but it is not a "
+    "model-signing signature holup can read (not a Sigstore bundle, an unsupported predicate "
+    "version, or damaged). It was "
     "ignored, so the model is effectively unsigned.",
 )
 

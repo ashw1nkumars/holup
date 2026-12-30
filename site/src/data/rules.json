@@ -494,14 +494,14 @@
     "severity": "high",
     "category": "signature",
     "title": "Required signature is missing",
-    "rationale": "The policy requires a signature (`signature.require`) and there is no `model.sig` next to this file. A file without a signature cannot be tied to a publisher."
+    "rationale": "The policy requires a signature (`signature.require`) and there is no `NAME.sig` or `model.sig` next to this file. A file without a signature cannot be tied to a publisher."
   },
   {
     "id": "HU817",
     "severity": "medium",
     "category": "signature",
     "title": "Signature file cannot be read",
-    "rationale": "A `model.sig` is next to the model but it is not a model-signing signature holup can read (not a Sigstore bundle, an unsupported predicate version, or damaged). It was ignored, so the model is effectively unsigned."
+    "rationale": "A signature file (`NAME.sig` or `model.sig`) is next to the model but it is not a model-signing signature holup can read (not a Sigstore bundle, an unsupported predicate version, or damaged). It was ignored, so the model is effectively unsigned."
   },
   {
     "id": "HU501",
