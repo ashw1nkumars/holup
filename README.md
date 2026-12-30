@@ -51,6 +51,7 @@ holup diff a.gguf b.gguf                      # what changed between two files
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
+holup sanitize model.gguf --output clean.gguf # write a cleaned copy (local files only)
 holup policy init --output holup.toml         # write a starter policy; `holup policy check` validates it
 holup guard -- llama-server -m model.gguf     # scan the models a command loads, then run it
 holup rules                                   # the rule catalog; `holup rules HU111` explains one
@@ -305,6 +306,48 @@ holup verify ollama://llama3.2:1b                             # against the blob
 
 A match proves the bytes are the ones the Hub lists now. It does not say the publisher's upload
 is safe, and the Hub hash is only as trustworthy as the Hub and your connection to it.
+
+### Write a cleaned copy
+
+`holup sanitize FILE --output OUT` writes a cleaned copy of a local GGUF file. It never
+modifies the input. Remote targets (`https://`, `hf://`, stores) are refused: download the file
+first, and check the download with `holup verify`.
+
+```
+holup sanitize model.gguf --dry-run                     # report what would change, write nothing
+holup sanitize model.gguf -o clean.gguf                 # drop the tail, strip invisible characters
+holup sanitize model.gguf -o clean.gguf --remove-gaps   # also close gaps between tensors
+holup sanitize model.gguf -o clean.gguf --template-from-upstream --upstream hf://ORG/REPO
+holup sanitize model.gguf -o clean.gguf --template-file my.jinja
+```
+
+- By default it removes every byte after the last tensor's padding (the place appended
+  executables and archives hide) and strips zero-width, bidirectional, tag and control characters
+  (what `HU208` and `HU112` report) from metadata strings, string arrays and chat templates.
+  Newlines, carriage returns and tabs are kept. `--keep-tail` and `--keep-invisible` switch these off.
+- `--remove-gaps` closes unclaimed gaps between tensors by rewriting tensor offsets, each tensor
+  kept at an aligned offset. `--zero-unclaimed` instead overwrites unclaimed bytes with zeros and
+  leaves every offset alone. Both need a layout holup can size completely (known tensor types, no
+  overlaps, nothing past the end of the file); otherwise they are an error, and the default tail
+  removal is skipped with a note.
+- Chat templates are replaced only when asked: `--template-file [NAME=]FILE` uses the text of a
+  file, `--template-from-upstream` takes the upstream model's template for every template the
+  file has and the upstream ships (the upstream is `--upstream`, else found as in `provenance`;
+  this needs the network). The new text is analyzed, never rendered, and any rule ids it
+  triggers are listed.
+- Tokenizer vocabulary arrays (`tokenizer.ggml.*`) and metadata keys are never rewritten, even
+  when they hold invisible characters, because that would change the vocabulary. They are
+  reported as left alone. Strings that are not valid UTF-8 are kept byte for byte.
+- Every metadata entry keeps its type and position, and every unchanged entry keeps its exact
+  bytes. Tensor data is streamed in 8 MiB chunks, never held in memory and never recomputed.
+  A file that needs no change is copied byte for byte.
+- The copy goes to a temporary file in the output directory and is renamed into place, so a
+  failure leaves no partial output. OUT may not be the input (symlinks and hard links are
+  resolved) and an existing OUT needs `--force`. After writing, the file is read back and every
+  byte is compared with the plan, tensor by tensor, unless `--no-verify` is given.
+- `--dry-run` prints the same report without writing, `--format json` makes it machine readable.
+  Exit codes: `0` written (or a dry run with nothing to change), `1` a dry run that would change
+  something, `2` an error such as an unreadable file or an unsatisfiable option.
 
 ### Policy as code
 

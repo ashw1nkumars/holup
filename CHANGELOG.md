@@ -2,6 +2,20 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- `holup sanitize FILE --output OUT [--dry-run] [--format json]` writes a cleaned copy of a local
+  GGUF file: it removes bytes after the last tensor (padding kept), strips invisible and
+  bidirectional control characters from metadata strings and chat templates, and with options
+  closes gaps between tensors (`--remove-gaps`), zeroes unclaimed bytes (`--zero-unclaimed`) and
+  replaces chat templates from a file or from the upstream model (`--template-file`,
+  `--template-from-upstream`). The input is never modified, the output is written atomically and
+  verified byte by byte, tensor data is streamed, and a file that needs no change is copied
+  byte for byte. Remote targets are refused.
+- `holup.gguf_write`, a GGUF writer (value encoders, header helpers, `write_gguf`).
+
 ## 0.2.0
 
 The top ten features from `docs/roadmap.md`, and fixes for the false positives a scan of
