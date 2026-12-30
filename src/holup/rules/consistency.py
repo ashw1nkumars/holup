@@ -74,7 +74,9 @@ MISSING_BLOCK = _r(
     Severity.MEDIUM,
     "block_count promises blocks 0 to N-1, but some index has no blk.N.* tensor although other "
     "blocks do. The file is truncated, edited, or its block_count is wrong, and a loader will "
-    "look for tensors that are not there. Files that are one shard of a split model are skipped.",
+    "look for tensors that are not there. Files that are one shard of a split model are skipped, "
+    "and so are the last nextn_predict_layers indices (multi-token-prediction blocks, which a "
+    "file may omit) and files that hold only those blocks.",
 )
 
 RULES = (
@@ -133,12 +135,33 @@ def _is_split(gguf: GGUFFile) -> bool:
     return (parts is not None and parts > 1) or (total is not None and total != len(gguf.tensors))
 
 
-def _block_findings(gguf: GGUFFile, count: int) -> list[Finding]:
+def _present_blocks(gguf: GGUFFile) -> dict[int, str]:
     present: dict[int, str] = {}
     for tensor in gguf.tensors:
         match = _BLOCK_RE.match(tensor.name)
         if match and len(match.group(1)) <= 9:
             present.setdefault(int(match.group(1)), tensor.name)
+    return present
+
+
+def holds_only_mtp_blocks(gguf: GGUFFile) -> bool:
+    """True for a draft head: every blk.N tensor is one of the last nextn_predict_layers blocks.
+
+    Such a file is used next to a main model, which does the tokenizing of the prompt.
+    """
+    arch = gguf.get("general.architecture")
+    if not isinstance(arch, str) or not gguf.complete:
+        return False
+    count = _int(gguf.get(f"{arch}.block_count"))
+    nextn = _int(gguf.get(f"{arch}.nextn_predict_layers"))
+    present = _present_blocks(gguf)
+    if not (count and nextn and nextn > 0 and present):
+        return False
+    return all(i >= count - min(nextn, count) for i in present)
+
+
+def _block_findings(gguf: GGUFFile, count: int, nextn: int) -> list[Finding]:
+    present = _present_blocks(gguf)
     findings: list[Finding] = []
     beyond = sorted(i for i in present if i >= count)
     if beyond:
@@ -148,7 +171,11 @@ def _block_findings(gguf: GGUFFile, count: int) -> list[Finding]:
     # A partial tensor table (parse stopped early, or one shard of a split model) says nothing
     # about what is absent; no blk. tensors at all means another naming scheme (T5, projectors).
     if gguf.complete and present and not _is_split(gguf) and count <= 1_000_000:
-        missing = [i for i in range(count) if i not in present]
+        # The last `nextn` indices are multi-token-prediction blocks: a main model may ship
+        # without them, and a file holding only those blocks lacks the earlier ones on purpose.
+        main = count - min(max(nextn, 0), count)
+        mtp_only = main < count and all(i >= main for i in present)
+        missing = [] if mtp_only else [i for i in range(main) if i not in present]
         if missing:
             listed = ", ".join(str(i) for i in missing[:MAX_LISTED])
             more = f" and {len(missing) - MAX_LISTED} more" if len(missing) > MAX_LISTED else ""
@@ -228,7 +255,8 @@ def check(gguf: GGUFFile) -> list[Finding]:
     findings: list[Finding] = []
     count = _int(gguf.get(f"{arch}.block_count"))
     if count is not None and count > 0:
-        findings += _block_findings(gguf, count)
+        nextn = _int(gguf.get(f"{arch}.nextn_predict_layers")) or 0
+        findings += _block_findings(gguf, count, nextn)
     embd_tensor = _token_embd(gguf)
     if embd_tensor is not None:
         width = _int(gguf.get(f"{arch}.embedding_length"))

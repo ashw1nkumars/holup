@@ -150,10 +150,14 @@ def _text_signature(text: str) -> str | None:
     return None
 
 
+# Per-entry link keys: general.base_model.N.url, general.dataset.N.repo_url, and so on.
+_LINKED_ENTRY_KEY = re.compile(r"general\.(?:base_model|dataset)\.\d+\.(?:url|repo_url|doi)")
+
+
 def _url_allowed(key: str) -> bool:
     if key in URL_KEYS:
         return True
-    return key.startswith("general.base_model.") and key.endswith((".url", ".repo_url", ".doi"))
+    return bool(_LINKED_ENTRY_KEY.fullmatch(key))
 
 
 def _strings(entry: MetaEntry) -> list[str]:

@@ -5,6 +5,7 @@ import pytest
 from gguf_writer import Tensor, build, s, u32, valid_model
 from holup.engine import MAX_PER_RULE, scan_bytes
 from holup.findings import Severity
+from holup.ggml_types import tensor_nbytes
 from holup.gguf import Limits
 
 
@@ -108,6 +109,37 @@ def test_trailing_bytes() -> None:
 
 def test_gap_between_tensors() -> None:
     tensors = [Tensor("a", (8,), 0, data=bytes(512), offset=0), Tensor("b", (8,), 0, offset=512)]
+    assert "HU016" in ids(build(tensors=tensors))
+
+
+@pytest.mark.parametrize(
+    ("ggml_type", "elements", "nbytes"),
+    [(40, 64, 36), (41, 128, 18), (42, 64, 18), (31, 32, 18), (32, 32, 18), (33, 32, 18)]
+    + [(36, 32, 18), (39, 32, 17), (34, 256, 54), (35, 256, 66)],
+)
+def test_newer_and_retired_types_have_sizes(ggml_type: int, elements: int, nbytes: int) -> None:
+    assert tensor_nbytes(ggml_type, (elements * 3,)) == nbytes * 3
+    tensors = [Tensor("a", (elements * 2,), ggml_type, data=bytes(nbytes * 2))]
+    tensors.append(Tensor("b", (8,), 0))
+    assert ids(build(tensors=tensors)) == []
+
+
+def test_unknown_type_does_not_cascade_into_gap_findings() -> None:
+    tensors = [
+        Tensor("a", (8,), 0, data=bytes(32), offset=0),
+        Tensor("x", (64,), 999, data=bytes(512), offset=32),
+        Tensor("b", (8,), 0, data=bytes(32), offset=544),
+    ]
+    assert ids(build(tensors=tensors)) == ["HU015"]
+
+
+def test_gap_away_from_an_unknown_tensor_is_still_flagged() -> None:
+    tensors = [
+        Tensor("a", (8,), 0, data=bytes(544), offset=0),
+        Tensor("b", (8,), 0, data=bytes(32), offset=544),
+        Tensor("x", (64,), 999, data=bytes(64), offset=576),
+        Tensor("c", (8,), 0, data=bytes(32), offset=640),
+    ]
     assert "HU016" in ids(build(tensors=tensors))
 
 

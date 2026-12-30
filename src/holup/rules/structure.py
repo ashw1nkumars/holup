@@ -216,6 +216,7 @@ def _tensors(gguf: GGUFFile) -> list[Finding]:
     available = gguf.size - data_start
     out_of_bounds = False
     extents: list[tuple[int, int, str]] = []  # start, end relative to tensor data, name
+    unsized: list[int] = []  # offsets of tensors whose size is unknown (HU015 reports them)
     for t in gguf.tensors:
         where = f"tensor {t.name!r}"
         if len(t.name.encode("utf-8")) > MAX_TENSOR_NAME_BYTES:
@@ -237,6 +238,7 @@ def _tensors(gguf: GGUFFile) -> list[Finding]:
             findings.append(MISALIGNED.finding(msg, where, t.info_offset))
         nbytes = tensor_nbytes(t.ggml_type, t.dims)
         if nbytes is None:
+            unsized.append(t.offset)
             if t.offset > available:
                 out_of_bounds = True
                 findings.append(OUT_OF_BOUNDS.finding("offset is past the end of the file", where))
@@ -247,13 +249,21 @@ def _tensors(gguf: GGUFFile) -> list[Finding]:
             findings.append(OUT_OF_BOUNDS.finding(msg, where))
         extents.append((t.offset, t.offset + nbytes, t.name))
     findings += _overlaps_and_gaps(
-        gguf, extents, check_gaps=not out_of_bounds, fully_sized=len(extents) == len(gguf.tensors)
+        gguf,
+        extents,
+        unsized,
+        check_gaps=not out_of_bounds,
+        fully_sized=len(extents) == len(gguf.tensors),
     )
     return findings
 
 
 def _overlaps_and_gaps(
-    gguf: GGUFFile, extents: list[tuple[int, int, str]], check_gaps: bool, fully_sized: bool
+    gguf: GGUFFile,
+    extents: list[tuple[int, int, str]],
+    unsized: list[int],
+    check_gaps: bool,
+    fully_sized: bool,
 ) -> list[Finding]:
     findings: list[Finding] = []
     ordered = sorted(extents)
@@ -262,6 +272,8 @@ def _overlaps_and_gaps(
             msg = f"{a_name!r} (ends at {a_end}) overlaps {b_name!r} (starts at {b_start})"
             findings.append(OVERLAP.finding(msg))
         elif check_gaps and b_start - a_end >= gguf.alignment:
+            if any(a_end <= offset <= b_start for offset in unsized):
+                continue  # the gap is a tensor of unknown size, not hidden bytes
             msg = f"{b_start - a_end} unaccounted bytes between {a_name!r} and {b_name!r}"
             findings.append(UNACCOUNTED.finding(msg))
     if not (check_gaps and fully_sized):

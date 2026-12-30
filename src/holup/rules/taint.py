@@ -382,7 +382,7 @@ class _Taint:
         self.check_inline(st.test, sc)
         self.expr(st.test, sc)
         if self.found is not None:
-            self.report(st.test, st.body, st.lineno, sc, st.else_)
+            self.report(st.test, st.body, st.lineno, sc, [*st.elif_, *st.else_])
         out = self.stmts(st.body, sc)
         for branch in st.elif_:
             via = self.if_stmt(branch, sc)
@@ -401,8 +401,11 @@ class _Taint:
             sinks = self.sinks(cond.test, sc)
             if not sinks:
                 continue
-            branches = [cond.expr1] + ([cond.expr2] if cond.expr2 is not None else [])
-            wanted = branches if any(s.negated for s in sinks) else branches[:1]
+            wanted = []
+            if any(not s.negated for s in sinks):
+                wanted.append(cond.expr1)
+            if any(s.negated for s in sinks) and cond.expr2 is not None:
+                wanted.append(cond.expr2)
             text = self.clean(["".join(self.literals(b, 0)) for b in wanted])
             self.record(cond.lineno, sinks, text)
 
@@ -417,8 +420,12 @@ class _Taint:
         sinks = self.sinks(test, sc)
         if not sinks:
             return
-        chunks = self.emitted(body, 0)
-        if else_ and any(s.negated for s in sinks):
+        # The branch that runs when the trigger is present: the body for a positive test, the
+        # else side for a negated one. The other side is the default and says nothing.
+        chunks: list[str] = []
+        if any(not s.negated for s in sinks):
+            chunks += self.emitted(body, 0)
+        if any(s.negated for s in sinks):
             chunks += self.emitted(else_, 0)
         self.record(lineno, sinks, self.clean(chunks))
 

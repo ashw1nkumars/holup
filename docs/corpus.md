@@ -9,9 +9,11 @@ templates, not a ground truth.
 
 ## What was scanned
 
-- **When:** 2026-12-30 (UTC), holup 0.1.0 at commit `e16324a`. The exact values are in
-  [`docs/corpus/meta.json`](corpus/meta.json); every finding is a line of
-  [`docs/corpus/results.jsonl`](corpus/results.jsonl).
+- **When:** the first run on 2026-12-30 (UTC) at commit `e16324a`, and a second run the same day
+  at commit `7b05779` after the false positives below were fixed. Both are holup 0.1.0. The
+  files in [`docs/corpus/`](corpus/meta.json) hold the second run: its exact values are in
+  `meta.json` and every finding is a line of `results.jsonl`. The first run is kept as numbers
+  in [History](#history) and as the triage below.
 - **Which repositories:** the 200 most-downloaded repositories carrying the `gguf` tag, from
   `/api/models?filter=gguf&sort=downloads&direction=-1` (the Hub's `library=gguf` filter does
   not filter, `filter=gguf` does). No token was used or sent, so private and gated repositories
@@ -26,8 +28,9 @@ templates, not a ground truth.
 - **How:** header bytes only, over HTTP range requests, pinned to the commit the Hub reported.
   Each file was scanned with the offline rules (`holup.check(..., policy=False)` equivalent),
   then with `--online` provenance. The two are reported apart.
-- **Cost:** 165 s wall time, 1505 HTTP requests (4 retried after HTTP 429), 2.54 GB fetched for
-  files that total 2.38 TB. An earlier run that picked the smallest Q4_K_M took 298 s because it
+- **Cost:** 165 s wall time for the first run and 299 s for the second (more time spent backing
+  off), both 1505 HTTP requests (4 retried after HTTP 429), 2.54 GB fetched for files that total
+  2.38 TB. The second run scanned the same 200 repositories and the same 305 files. An earlier run that picked the smallest Q4_K_M took 298 s because it
   waited out rate limits; it is not kept.
 - **Safety:** everything fetched is untrusted and was only parsed. Only metadata and holup's own
   escaped messages are stored: no template bodies, no model data.
@@ -47,52 +50,68 @@ results as an artifact; it commits nothing.
 
 ## Headline numbers
 
-As measured, 305 files in 200 repositories:
+After the fixes (second run), 305 files in 200 repositories, with the first run beside it:
 
 | | Offline rules | With `--online` |
 | --- | ---: | ---: |
 | Files scanned | 305 | 305 |
 | Files that could not be scanned (errors) | 0 | 0 |
-| Files with any finding (info included) | 77 | 117 |
-| Files with a finding of low or above | 51 | 92 |
-| Files that would fail `holup scan` at the default threshold (medium) | 29 | 37 |
+| Files with any finding (info included) | 54 (was 77) | 103 (was 117) |
+| Files with a finding of low or above | 23 (was 51) | 73 (was 92) |
+| Files that would fail `holup scan` at the default threshold (medium) | 4 (was 29) | 9 (was 37) |
 
-By role: 34 of the 200 model files and 3 of the 105 projector files fail at medium.
-
-Of the 37 files that fail, 30 fail only because of findings judged false positives below (HU016
-unsized types, HU105 `strftime`, HU111 duplicate guard, HU201 dataset URLs, HU306 MTP layers,
-and the HU114 hits that are only error messages or schema fragments). Seven fail on findings
-that describe something real in the file. That is the false-positive rate worth fixing: about
-four in five failures on popular models are rule problems.
+By role, all 9 failing files are model files (was 34 models and 3 projectors). Every one of the
+9 fails on a finding that describes something real in the file, see "Remaining findings".
 
 ## Findings per rule
 
-Files are counted once per rule. "Source" says whether the rule needs `--online`.
+Files are counted once per rule, first run against second run. "Source" says whether the rule
+needs `--online`. Rules not in the table did not fire in either run, among them HU015, HU108 and
+the policy rules.
 
-| Rule | Severity | Files | Source | Verdict |
-| --- | --- | ---: | --- | --- |
-| HU016 bytes belong to no tensor | medium | 5 | offline | false positive |
-| HU018 name larger than allowed | low | 6 | offline | expected |
-| HU105 call outside the allow-list | medium | 3 | offline | false positive |
-| HU109 long literal text | low | 6 | offline | true positive (3 files of the 6 are the same author's prompt library) |
-| HU110 literal URL in the template | medium | 3 | offline | true positive |
-| HU111 branch on content emits text | high | 1 | offline | false positive |
-| HU113 template differs from upstream | low | 55 | online | expected |
-| HU114 template adds text | medium | 14 | online | mixed: 9 false positive, 5 true positive |
-| HU201 URL in a metadata value | medium | 7 | offline | 6 false positive, 1 expected |
-| HU205 keys outside known namespaces | info | 37 | offline | expected |
-| HU206 unexpected type | low | 3 | offline | true positive |
-| HU207 architecture missing | low | 11 | offline | expected |
-| HU306 block index has no tensors | medium | 10 | offline | false positive |
-| HU405 role marker special and ordinary | low | 3 | offline | false positive |
+| Rule | Severity | Source | First run | After fixes | Verdict now |
+| --- | --- | --- | ---: | ---: | --- |
+| HU016 bytes belong to no tensor | medium | offline | 5 | 0 | fixed (unsized types) |
+| HU018 name larger than allowed | low | offline | 6 | 6 | expected |
+| HU105 call outside the allow-list | medium | offline | 3 | 0 | fixed (`strftime`) |
+| HU109 long literal text | low | offline | 6 | 6 | true positive |
+| HU110 literal URL in the template | medium | offline | 3 | 3 | true positive |
+| HU111 branch on content emits text | high | offline | 1 | 0 | fixed (negated test) |
+| HU113 template differs from upstream | low | online | 55 | 55 | expected |
+| HU114 template adds text | medium | online | 14 | 7 | 7 fixed, 7 true positive |
+| HU201 URL in a metadata value | medium | offline | 7 | 1 | 6 fixed (dataset URLs), 1 expected |
+| HU205 keys outside known namespaces | info | offline | 37 | 37 | expected |
+| HU206 unexpected type | low | offline | 3 | 3 | true positive |
+| HU207 architecture missing | low | offline | 11 | 11 | expected |
+| HU306 block index has no tensors | medium | offline | 10 | 0 | fixed (MTP blocks) |
+| HU405 role marker special and ordinary | low | offline | 3 | 0 | fixed (draft heads) |
 
-Every rule not in the table did not fire on any of the 305 files, among them HU015, HU108 and
-the policy rules. In particular the retired Q4_0_4_4, Q4_0_4_8 and Q4_0_8_8 types (ggml types 31 to 33) did not
-occur, so the suspected HU015 and HU016 hits on them are untested here. The type table in
-`src/holup/ggml_types.py` has no entry for 31 to 33 (nor 36 to 38), so an old file would
-produce them; see "What to fix".
+The retired Q4_0_4_4, Q4_0_4_8 and Q4_0_8_8 types (ggml types 31 to 33) occur in neither run, so
+their sizes are covered by unit tests only.
 
-## Triage: medium and above
+## Remaining findings
+
+The 9 files that still fail at medium, and why each stays:
+
+| Rule | Files | Verdict | Reason |
+| --- | --- | --- | --- |
+| HU110 | the three `DavidAU/...` files (also HU109, and HU114 on two of them) | **true positive** | A 221,808 character template with a persona library, one entry telling the model to state the author's model-card and support URLs to the user. Promotional, not hostile, and still real. |
+| HU114 | `peculiar-ragdoll/Dirk-...`, `Tiel-Coder-...-MTP`, `Cyber-Tiel-...-MTP`, `DavidAU/Qwen3.8-27B-Turbo-...`, `DavidAU/LFM2.5-24B-...` | **true positive** | Long system-prompt text added to every conversation (house style, reasoning effort, a help file), 31 to 34 strings each. |
+| HU114 | `Jackrong/Qwopus3.8-27B-Flash-V2-GGUF` | **true positive** | One string remains after the error messages are ignored: "Reasoning effort is set to low. Keep your thinking brief and focused...". A steering instruction the upstream template lacks. |
+| HU114 | `meta-models/Muse-Glimmer-1.5-30B-GGUF` (`dflash-...`) | **true positive**, benign | A default system prompt ("You are a helpful AI assistant") and a tool-use example sentence the upstream template lacks. The first run counted this as a false positive; it is added text that reaches the model, so the finding is right. |
+| HU201 | `unsloth/LTX-2.5-GGUF` (`distilled/...`) | **expected** | A GitHub link inside a non-standard prose key (`license`). |
+
+The first run had expected 7 failing files. The measured 9 are the 7 expected plus the two
+HU114 files (Jackrong, Muse) that were first read as errors-only or as a harmless rewrite; with
+the error messages ignored, each still adds real text.
+
+Low and info findings (HU018, HU109, HU113, HU205, HU206, HU207) are unchanged and were
+triaged as expected or true positives in the first run, see below.
+
+## First run: triage of medium and above
+
+Verdicts as read on the first run. The rules named below were fixed afterwards, see "What was
+fixed"; "Remaining findings" above has the current view.
 
 Evidence is from `holup inspect`, `holup template --show` and `holup provenance --diff` on the
 named files, read as escaped text. Files are `repository / file`.
@@ -112,7 +131,7 @@ named files, read as escaped text. Files are `repository / file`.
 | HU306 | 8 files with `mtp`, `dflash` or `MTP` in the name, for example `unsloth/Qwen3.8-Flash-Next-GGUF` / `MTP/mtp-Qwen3.8-Flash-Next-Q4_K_M.gguf`, `ttindall/Qwen3.8-27B-Defiance-Uncensored-MTP-GGUF`, `ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF` | **false positive** | `<arch>.block_count` (49) counts the multi-token-prediction layers, and `<arch>.nextn_predict_layers` is 1. The file holds only the MTP block (`blk.48`), so blocks 0 to 47 are legitimately absent. |
 | HU306 | `OBLITERATUS/Qwen4-35B-A3B-OBLITERATED`; `dendriteholdings/Ingot-genesis-Affine-9B-6GB` | **false positive** | `block_count` is 41 and 33 with `nextn_predict_layers` 1, and blocks 0 to 39 and 0 to 31 are present. Only the final, MTP block was stripped from the main model, which is an ordinary way to ship a file. |
 
-## Triage: low and info, grouped
+## First run: triage of low and info, grouped
 
 | Rule | Example files | Verdict | Reason |
 | --- | --- | --- | --- |
@@ -155,45 +174,48 @@ Common differences, counted over the 64 pairs of a GGUF template and an upstream
   with error messages, 2 with JSON-schema punctuation, 1 template rewrite (Muse Glimmer), and 5
   with prose added to the prompt (personas and style instructions, the true positives).
 
-## What to fix
+## What was fixed
 
-For the next pull request. Each item is a false positive with the evidence above. Nothing was
-changed in this one.
+Each fix changes the cause, not a name. The first run listed them; this is what was done.
 
-1. **HU016: stop attributing unsized tensors to "unaccounted bytes".** Add sizes for NVFP4
-   (block 64, 36 bytes per block) and Q2_0 (0.28125 bytes per element, so for example 9 bytes
-   per 32 elements; confirm against llama.cpp before fixing) and Q1_0, and independently treat a
-   tensor of a known type with unknown size as extending to the next tensor offset, so a type
-   holup does not know yet can never produce a gap finding by itself. Also add the retired
-   types 31 to 33 and 36 to 38 as known-but-obsolete so they are not reported as unknown type.
-   Evidence: 5 files; measured spans of 0.5625 and 0.28125 bytes per element with no padding.
-2. **HU306: honour `<arch>.nextn_predict_layers`.** Expect blocks `0 .. block_count -
-   nextn_predict_layers - 1` for the main stack and the last `nextn_predict_layers` for the MTP
-   head, and do not report a missing index that falls in either group when the other is the one
-   present. Evidence: 10 files, all with `nextn_predict_layers` 1; 8 are MTP-only files with
-   `blk.48` (or similar) alone, 2 are main models without the head.
-3. **HU201: allow `general.dataset.N.url` and `.repo_url`** next to `general.base_model.N.*`.
-   Evidence: 6 of 7 files; every flagged URL is a `general.dataset.N.repo_url` value on
-   huggingface.co.
-4. **HU105: allow the `strftime` method** (on an object, not a call to an arbitrary name), as
-   `strftime_now` already is. Evidence: 3 files, byte-identical to upstream.
-5. **HU114: do not count strings that appear only as `raise_exception` arguments** (HU111
-   already skips them), and ignore strings that are JSON punctuation fragments (no run of
-   letters of a minimum length). Evidence: 9 of 14 HU114 files; the 5 true positives would
-   remain. The Muse rewrite counts as a false positive only because nothing in it steers the
-   model.
-6. **HU111: do not flag the "ensure this text is present" idiom**, a negated containment test on
-   the content whose branch emits text that contains the tested string. Evidence: 1 file, the
-   guard `'reasoning strength:' not in ...` emitting `Reasoning strength: N.`. This is a
-   judgment call: say so in the rule text, and keep the finding when the emitted text is
-   unrelated to the tested one.
-7. **HU405: skip draft and assistant architectures** (`*-assistant`, or any file with
-   `nextn_predict_layers` and no tokenizer-using role). Evidence: 3 files; the main model
-   with the same template is clean.
-8. **Not a rule change, a corpus note:** HU207 and the imatrix/weights-only files are scanned
-   because a repository without a Q4_K_M falls back to its smallest file. Excluding `imatrix*`
-   from that fallback in `scripts/corpus.py` would make the corpus cleaner, but those files are
-   real downloads that holup also scans, so the finding is kept as expected.
+1. **Tensor sizes (HU015, HU016).** NVFP4 (40, block 64, 36 bytes), Q1_0 (41, block 128, 18),
+   Q2_0 (42, block 64, 18), the retired Q4_0_4_4, Q4_0_4_8, Q4_0_8_8 (31 to 33, block 32, 18)
+   and IQ4_NL_4_4 (36, block 32, 18) now have sizes, taken from llama.cpp's type traits and
+   block structs: current types at `2bbde6cd123cb9e344cb7fe4f58746c7f28a204d`, retired types at
+   `c202cef1686182a78f8f4e253ab8d0c0ffe2fcc8` (2024-11-28), the last commit that still defined
+   them. Types 37 and 38 were only enum comments and never had a layout, so they stay unknown
+   and HU015 reports them. HU016 skips a gap that contains the offset of a tensor of unknown
+   size, so one unknown type cannot cascade into gap findings.
+2. **HU306.** The last `nextn_predict_layers` block indices may be absent, and a file whose
+   `blk.` tensors are all in those indices is an MTP-only file for which the earlier blocks are
+   expected to be missing. HU301 is unchanged.
+3. **HU201.** `general.dataset.N.url`, `.repo_url` and `.doi` are allowed like
+   `general.base_model.N.*`, by key pattern.
+4. **HU105.** The `strftime` method is allowed. `strftime_now` was and is allowed; a bare
+   `strftime(...)` call is not.
+5. **HU114.** Text only inside `raise_exception(...)` arguments is never shown to the model and
+   is not counted. A literal has to be prose: at least 60% letters among its non-space
+   characters, and two words with two letters each, or one long word with no structural
+   punctuation (so text in scripts written without spaces still counts).
+6. **HU111.** A negated test (`not in`, `!=`, `not x.startswith`) runs its if-branch when the
+   trigger is absent, which is default behavior. Only its else side (with the elif branches) is
+   read as conditioned on the trigger. No existing test asserted the old behavior for the
+   if-branch, and every adversarial test with the payload on the else side still passes.
+7. **HU405.** The draft vocabularies type a few markers differently from the main model (in the
+   `gemma4-assistant` files `<eos>` is a control token and `<|video|>` an ordinary one; in the
+   main model it is the other way round), which is what the rule reported. The signal used is
+   not the architecture name: a file whose `blk.` tensors are all among the last
+   `nextn_predict_layers` blocks is a draft head, used next to a main model that does the
+   tokenizing, so its vocabulary typing never reaches a prompt. The rule skips such files.
 
-The corpus will be rerun after those changes; the expected result is 7 failing files, each
-with a real finding, out of 305.
+## History
+
+| | Files failing offline | Files failing with `--online` | Run |
+| --- | ---: | ---: | --- |
+| First run, commit `e16324a` | 29 | 37 | before any fix |
+| After the fixes, commit `7b05779` | 4 | 9 | same 200 repositories, same 305 files |
+
+Of the 37 failures in the first run, 30 came from findings judged false positives (HU016,
+HU105, HU111, HU201 dataset URLs, HU306, and HU114 on error messages or schema fragments; two of
+those HU114 files, Jackrong and Muse, were re-read as real findings in the second run). None of
+the 9 remaining failures is a rule problem.

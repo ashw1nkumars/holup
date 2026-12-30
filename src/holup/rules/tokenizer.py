@@ -10,6 +10,7 @@ from collections import defaultdict
 
 from holup.findings import Finding, Rule, Severity
 from holup.gguf import STRING, TOKEN_TYPE_KEY, TOKENS_KEY, ArrayValue, GGUFFile
+from holup.rules.consistency import holds_only_mtp_blocks
 from holup.rules.template import extract_templates, string_literals
 from holup.textutil import invisible_characters, printable
 
@@ -70,7 +71,9 @@ UNMARKED_ROLE = _r(
     "user-defined tokens, but another is in the vocabulary as an ordinary token, so it is "
     "tokenized as plain text and the roles are separated less strongly than the template "
     "suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers "
-    "missing from the vocabulary (tool markers shared between model sizes) are not reported. "
+    "missing from the vocabulary (tool markers shared between model sizes) are not reported, "
+    "and neither are files that hold only multi-token-prediction blocks (draft heads), which "
+    "never tokenize a prompt. "
     "The template is parsed, never rendered.",
 )
 
@@ -172,6 +175,8 @@ def _special_findings(texts: list[str], special: list[int]) -> list[Finding]:
 
 
 def _role_findings(gguf: GGUFFile, texts: list[str], special_ids: list[int]) -> list[Finding]:
+    if holds_only_mtp_blocks(gguf):
+        return []  # a draft head never sees a prompt: the main model tokenizes it
     special = {texts[i] for i in special_ids}
     findings = []
     for key, source, offset in extract_templates(gguf):

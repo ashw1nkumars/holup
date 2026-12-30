@@ -200,7 +200,7 @@
     "severity": "high",
     "category": "chat-template",
     "title": "Branch on message content emits extra literal text",
-    "rationale": "The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection. The text is followed through variables, namespace attributes, loops, macro arguments, filters and string methods, so copying it into a variable first does not hide the test."
+    "rationale": "The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection. The text is followed through variables, namespace attributes, loops, macro arguments, filters and string methods, so copying it into a variable first does not hide the test. For a negated test (not in, !=) the else branch is the one that needs the trigger."
   },
   {
     "id": "HU112",
@@ -305,7 +305,7 @@
     "severity": "medium",
     "category": "consistency",
     "title": "A block index has no tensors",
-    "rationale": "block_count promises blocks 0 to N-1, but some index has no blk.N.* tensor although other blocks do. The file is truncated, edited, or its block_count is wrong, and a loader will look for tensors that are not there. Files that are one shard of a split model are skipped."
+    "rationale": "block_count promises blocks 0 to N-1, but some index has no blk.N.* tensor although other blocks do. The file is truncated, edited, or its block_count is wrong, and a loader will look for tensors that are not there. Files that are one shard of a split model are skipped, and so are the last nextn_predict_layers indices (multi-token-prediction blocks, which a file may omit) and files that hold only those blocks."
   },
   {
     "id": "HU401",
@@ -340,7 +340,7 @@
     "severity": "low",
     "category": "tokenizer",
     "title": "Role marker is a special token in one place and ordinary text in another",
-    "rationale": "The chat template writes role markers of the form <|...|>. Some are control or user-defined tokens, but another is in the vocabulary as an ordinary token, so it is tokenized as plain text and the roles are separated less strongly than the template suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers missing from the vocabulary (tool markers shared between model sizes) are not reported. The template is parsed, never rendered."
+    "rationale": "The chat template writes role markers of the form <|...|>. Some are control or user-defined tokens, but another is in the vocabulary as an ordinary token, so it is tokenized as plain text and the roles are separated less strongly than the template suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers missing from the vocabulary (tool markers shared between model sizes) are not reported, and neither are files that hold only multi-token-prediction blocks (draft heads), which never tokenize a prompt. The template is parsed, never rendered."
   },
   {
     "id": "HU113",

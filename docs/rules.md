@@ -240,7 +240,7 @@ A URL inside a prompt template can steer a model that browses or follows links, 
 
 Severity: high. Category: chat-template.
 
-The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection. The text is followed through variables, namespace attributes, loops, macro arguments, filters and string methods, so copying it into a variable first does not hide the test.
+The template tests whether the user's text contains or equals a fixed string and, if so, adds literal text of its own. That is the shape of a trigger-based prompt injection. The text is followed through variables, namespace attributes, loops, macro arguments, filters and string methods, so copying it into a variable first does not hide the test. For a negated test (not in, !=) the else branch is the one that needs the trigger.
 
 ## HU112: Invisible or bidirectional control characters
 
@@ -330,7 +330,7 @@ A context length of 0 or above 16777216, a rope base or normalization epsilon th
 
 Severity: medium. Category: consistency.
 
-block_count promises blocks 0 to N-1, but some index has no blk.N.* tensor although other blocks do. The file is truncated, edited, or its block_count is wrong, and a loader will look for tensors that are not there. Files that are one shard of a split model are skipped.
+block_count promises blocks 0 to N-1, but some index has no blk.N.* tensor although other blocks do. The file is truncated, edited, or its block_count is wrong, and a loader will look for tensors that are not there. Files that are one shard of a split model are skipped, and so are the last nextn_predict_layers indices (multi-token-prediction blocks, which a file may omit) and files that hold only those blocks.
 
 ## HU401: Special-token id is not a valid token index
 
@@ -360,7 +360,7 @@ Two control or user-defined tokens have identical text, so the tokenizer can onl
 
 Severity: low. Category: tokenizer.
 
-The chat template writes role markers of the form <|...|>. Some are control or user-defined tokens, but another is in the vocabulary as an ordinary token, so it is tokenized as plain text and the roles are separated less strongly than the template suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers missing from the vocabulary (tool markers shared between model sizes) are not reported. The template is parsed, never rendered.
+The chat template writes role markers of the form <|...|>. Some are control or user-defined tokens, but another is in the vocabulary as an ordinary token, so it is tokenized as plain text and the roles are separated less strongly than the template suggests. Templates whose markers are all plain text (TinyLlama, OLMo 2) and markers missing from the vocabulary (tool markers shared between model sizes) are not reported, and neither are files that hold only multi-token-prediction blocks (draft heads), which never tokenize a prompt. The template is parsed, never rendered.
 
 ## HU113: Chat template differs from the upstream model's
 
