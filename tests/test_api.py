@@ -42,7 +42,7 @@ def test_dirty_file_is_not_ok(work) -> None:
     assert not report.ok and report.worst == holup.Severity.MEDIUM
     (finding,) = report.findings
     assert finding.rule_id == "HU201" and finding.severity.label == "medium"
-    assert finding.file == str(work / "url.gguf") and finding.message
+    assert finding.file == (work / "url.gguf").as_posix() and finding.message
     assert [f.path for f in report.blocked] == [finding.file]
 
 

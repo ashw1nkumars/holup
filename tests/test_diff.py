@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -73,7 +74,7 @@ def test_identical_files_exit_zero(files, capsys) -> None:
     assert code == EXIT_OK and out.rstrip().endswith("no differences")
     code, doc = jdiff(capsys, a, b)
     assert code == EXIT_OK and doc["identical"] is True
-    assert doc["a"] == a and doc["ignore_quantization"] is False
+    assert doc["a"] == Path(a).as_posix() and doc["ignore_quantization"] is False
 
 
 def test_metadata_added_removed_changed(files, capsys) -> None:
