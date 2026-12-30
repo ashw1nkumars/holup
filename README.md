@@ -19,6 +19,10 @@ problems and suspicious chat templates in a form that works for people and for C
 - Chat templates are parsed to a Jinja syntax tree and the tree is walked. Templates are never
   rendered or evaluated.
 - Rules have stable ids, severities and a written rationale. See [docs/rules.md](docs/rules.md).
+- Consistency rules (`HU301` to `HU306`) compare the header with the tensor table, and tokenizer
+  rules (`HU401` to `HU405`) check special-token ids, stop tokens and role markers in the
+  vocabulary. Both skip quietly when a key or tensor they need is missing or the architecture
+  does not fit, and both run in the default offline scan.
 
 ## Install
 

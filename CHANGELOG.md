@@ -6,6 +6,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- Consistency rules `HU301` to `HU306` (block indices, embedding width, vocabulary rows, head
+  counts, implausible numbers) and tokenizer rules `HU401` to `HU405` (special-token ids, stop
+  tokens that are plain words, hidden characters and duplicates in special tokens, role markers
+  that are ordinary tokens). They run in the default offline scan.
 - `holup diff A B [--ignore-quantization] [--diff] [--format text|json]` compares two files
   (local, `https://` or a single `hf://` file) from their headers: metadata, chat templates,
   tokenizer, tensors and findings, with exit codes like diff(1). The reader now keeps the

@@ -6,6 +6,7 @@ evaluated, and constants are folded by hand rather than with Jinja's own evaluat
 
 import re
 from collections.abc import Iterator
+from functools import lru_cache
 
 from jinja2 import Environment, nodes
 from jinja2.ext import Extension
@@ -168,6 +169,12 @@ class _GenerationExtension(Extension):
 _ENV = Environment(extensions=["jinja2.ext.loopcontrols", "jinja2.ext.do", _GenerationExtension])
 
 
+@lru_cache(maxsize=4)
+def parse_template(source: str) -> nodes.Template:
+    """Parse once per template: the template rules and the tokenizer rules both need the tree."""
+    return _ENV.parse(source)
+
+
 def extract_templates(gguf: GGUFFile) -> list[tuple[str, str, int]]:
     """Return (key, source, offset) for the default and any named chat templates."""
     found = []
@@ -191,7 +198,7 @@ def string_literals(source: str) -> list[str] | None:
     if len(source.encode("utf-8")) > MAX_TEMPLATE_BYTES:
         return None
     try:
-        tree = _ENV.parse(source)
+        tree = parse_template(source)
         found: list[str] = []
         for node in tree.find_all((nodes.TemplateData, nodes.Const, nodes.Concat, nodes.Add)):
             if isinstance(node, nodes.TemplateData):
@@ -406,7 +413,7 @@ def analyze_template(key: str, source: str) -> list[Finding]:
         )
         return findings
     try:
-        tree = _ENV.parse(source)
+        tree = parse_template(source)
         findings += _walk(key, tree)
     except RecursionError:
         findings.append(UNPARSEABLE.finding("template is nested too deeply to analyze", key))
