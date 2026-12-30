@@ -45,8 +45,13 @@ def render_text(results: list[ScanResult]) -> str:
     for result in sorted(results, key=lambda r: r.path):
         lines.append(printable(result.path, 200))
         if result.fetched is not None:
+            tail = (
+                f", {human_size(result.tail_fetched)} of it to inspect unclaimed bytes"
+                if result.tail_fetched
+                else ""
+            )
             lines.append(
-                f"  fetched {human_size(result.fetched)} of {human_size(result.gguf.size)}"
+                f"  fetched {human_size(result.fetched)} of {human_size(result.gguf.size)}{tail}"
             )
         if not result.findings:
             lines.append("  clean")

@@ -126,7 +126,8 @@ UNACCOUNTED = _r(
     Severity.MEDIUM,
     "More bytes sit before, between or after the tensors than alignment padding explains. Extra "
     "data can be appended to a model file without breaking it, which makes it a place to hide "
-    "payloads.",
+    "payloads. When the payload rules (HU701 to HU705) identify what the bytes are, their "
+    "finding replaces this one for that region, so one problem is reported once.",
 )
 BAD_ALIGNMENT = _r(
     "HU017",
@@ -275,14 +276,15 @@ def _overlaps_and_gaps(
             if any(a_end <= offset <= b_start for offset in unsized):
                 continue  # the gap is a tensor of unknown size, not hidden bytes
             msg = f"{b_start - a_end} unaccounted bytes between {a_name!r} and {b_name!r}"
-            findings.append(UNACCOUNTED.finding(msg))
+            findings.append(UNACCOUNTED.finding(msg, offset=(gguf.data_start or 0) + a_end))
     if not (check_gaps and fully_sized):
         return findings
     data_start = gguf.data_start or 0
     if ordered and ordered[0][0] >= gguf.alignment:
         msg = f"{ordered[0][0]} unaccounted bytes before the first tensor"
-        findings.append(UNACCOUNTED.finding(msg))
+        findings.append(UNACCOUNTED.finding(msg, offset=data_start))
     end = data_start + max((e[1] for e in ordered), default=0)
     if gguf.size - end >= gguf.alignment:
-        findings.append(UNACCOUNTED.finding(f"{gguf.size - end} bytes follow the last tensor"))
+        msg = f"{gguf.size - end} bytes follow the last tensor"
+        findings.append(UNACCOUNTED.finding(msg, offset=end))
     return findings

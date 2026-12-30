@@ -387,6 +387,7 @@ def scan_file(
         architecture=printable(arch, 128) if isinstance(arch, str) else None,
         size=result.gguf.size,
         fetched=result.fetched,
+        tail_fetched=result.tail_fetched,
         errors=[],
         findings_offline=[finding_dict(f) for f in result.findings],
     )
@@ -541,6 +542,7 @@ def summarize(records: list[dict[str, object]]) -> dict[str, object]:
             )
         ),
         "bytes_fetched": sum(int(r.get("fetched") or 0) for r in files),  # type: ignore[call-overload]
+        "tail_bytes_fetched": sum(int(r.get("tail_fetched") or 0) for r in files),  # type: ignore[call-overload]
         "per_rule": dict(sorted(per_rule.items())),
         "template_outcomes": dict(sorted(outcomes.items())),
         "upstream_statuses": dict(sorted(upstreams.items())),
@@ -558,7 +560,8 @@ def markdown_summary(summary: dict[str, object]) -> str:
         f"{summary['files_with_findings_online']} with provenance",
         f"- files that would fail at medium: {summary['files_failing_offline']} offline, "
         f"{summary['files_failing_online']} with provenance",
-        f"- bytes fetched: {summary['bytes_fetched']}",
+        f"- bytes fetched: {summary['bytes_fetched']}, of which for unclaimed regions: "
+        f"{summary['tail_bytes_fetched']}",
         "",
         "| rule | files | severity |",
         "| --- | ---: | --- |",
