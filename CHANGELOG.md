@@ -14,6 +14,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- The site scans a model in the browser: drop a `.gguf` file or paste a Hugging Face link and the
+  real holup package runs in Pyodide in a Web Worker, reading only the header bytes it needs. Nothing
+  is uploaded.
 - `scripts/corpus.py` scans the most-downloaded GGUF repositories on Hugging Face with every rule
   (header bytes only) and records the findings, and `docs/corpus.md` triages them. It measures
   false positives on popular models, not detection.
