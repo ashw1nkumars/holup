@@ -118,14 +118,19 @@ def test_without_q4_k_m_takes_the_smallest_single_file() -> None:
     assert names(corpus.pick_files(smallest)) == [("model", "x-Q2_K.gguf")]
 
 
-def test_a_single_q4_k_m_beats_a_smaller_other_quant_and_a_split_one() -> None:
+def test_the_largest_q4_k_m_is_taken_so_drafts_are_not() -> None:
     files = {
-        "q/m-Q4_K_M-00001-of-00002.gguf": 30,
-        "q/m-Q4_K_M-00002-of-00002.gguf": 30,
+        "MTP/draft-Q4_K_M.gguf": 5,
         "m-Q4_K_M.gguf": 100,
         "m-Q2_K.gguf": 10,
     }
     assert names(corpus.pick_files(files)) == [("model", "m-Q4_K_M.gguf")]
+    split = {
+        "q/m-Q4_K_M-00001-of-00002.gguf": 60,
+        "q/m-Q4_K_M-00002-of-00002.gguf": 60,
+        "m-Q4_K_M.gguf": 100,
+    }
+    assert names(corpus.pick_files(split)) == [("model", "q/m-Q4_K_M-00001-of-00002.gguf")]
 
 
 def test_split_models_use_the_first_shard_of_the_smallest() -> None:

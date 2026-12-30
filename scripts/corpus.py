@@ -280,10 +280,15 @@ def _order(group: _Group) -> tuple[int, int, str]:
     return (group.split, group.size if group.size is not None else 1 << 62, group.first)
 
 
+def _largest(group: _Group) -> tuple[int, str]:
+    return (-(group.size if group.size is not None else -1), group.first)
+
+
 def pick_files(files: dict[str, int | None]) -> list[Pick]:
     """The files to scan in a repository: one model file, then one mmproj file if there is one.
 
-    The model is a Q4_K_M quant if there is one (a single file before a split one), else the
+    The model is a Q4_K_M quant if there is one (the largest, so a draft or
+    assistant model in a subfolder is not taken for the main one), else the
     smallest single file, else the first shard of the smallest split model. `files` maps a path
     to its size, or None when unknown.
     """
@@ -292,7 +297,7 @@ def pick_files(files: dict[str, int | None]) -> list[Pick]:
     models = _groups({n: s for n, s in ggufs.items() if not _is_mmproj(n)})
     if models:
         preferred = [g for g in models if Q4_K_M.search(g.key.lower())]
-        best = min(preferred, key=_order) if preferred else min(models, key=_order)
+        best = min(preferred, key=_largest) if preferred else min(models, key=_order)
         picks.append(Pick("model", best.first))
     projectors = {n: s for n, s in ggufs.items() if _is_mmproj(n)}
     if projectors:
@@ -589,8 +594,8 @@ def write_meta(path: Path, args: argparse.Namespace, run: Run | None, wall: floa
         "holup_version": holup.__version__,
         "holup_commit": git_commit(),
         "selection_query": f"/api/models?{SELECTION}",
-        "per_repo_files": "Q4_K_M, else smallest single file, else first shard of the smallest "
-        "split model; plus one mmproj file when present",
+        "per_repo_files": "largest Q4_K_M, else smallest single file, else first shard of the "
+        "smallest split model; plus one mmproj file when present",
         "limit": args.limit,
         "offset": args.offset,
         "last_run": {
