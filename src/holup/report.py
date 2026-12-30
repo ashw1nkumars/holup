@@ -8,6 +8,7 @@ from urllib.parse import quote
 from holup import __version__
 from holup.engine import ScanResult
 from holup.findings import Finding, Severity
+from holup.remote import human_size, is_remote
 from holup.rules import ALL_RULES
 from holup.textutil import printable
 
@@ -42,6 +43,10 @@ def render_text(results: list[ScanResult]) -> str:
     lines: list[str] = []
     for result in sorted(results, key=lambda r: r.path):
         lines.append(printable(result.path, 200))
+        if result.fetched is not None:
+            lines.append(
+                f"  fetched {human_size(result.fetched)} of {human_size(result.gguf.size)}"
+            )
         if not result.findings:
             lines.append("  clean")
         for f in _ordered(result.findings):
@@ -95,6 +100,8 @@ def render_json(results: list[ScanResult]) -> str:
 
 
 def _uri(path: str) -> str:
+    if is_remote(path):
+        return path
     target = Path(path)
     if target.is_absolute():
         return target.as_uri()

@@ -1,16 +1,25 @@
 import argparse
 import sys
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 from holup import __version__
 from holup.docs import rules_markdown
-from holup.engine import ScanResult, scan_path
+from holup.engine import ScanResult, scan_path, scan_remote
 from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
-from holup.gguf import Limits
+from holup.gguf import ByteCapReached, Limits
 from holup.ignore import IgnoreRules, load_ignore
+from holup.remote import (
+    RemoteFile,
+    RemoteOptions,
+    hf_files,
+    human_size,
+    is_remote,
+    parse_hf,
+    url_file,
+)
 from holup.report import FORMATS, render
 from holup.rules import ALL_RULES, rule_by_id
 from holup.rules.template import extract_templates
@@ -19,6 +28,47 @@ from holup.textutil import printable
 EXIT_OK = 0
 EXIT_FINDINGS = 1
 EXIT_USAGE = 2
+
+
+_SUFFIXES = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+
+
+def _byte_size(text: str) -> int:
+    """A positive byte count, with an optional K, M or G suffix (powers of 1024)."""
+    raw = text.strip().lower().removesuffix("b")
+    scale = _SUFFIXES.get(raw[-1:], 1)
+    try:
+        value = int(raw[:-1] if raw[-1:] in _SUFFIXES else raw) * scale
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a byte count: {text!r}") from None
+    if value < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return value
+
+
+def _seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not value > 0:
+        raise argparse.ArgumentTypeError("must be greater than 0")
+    return value
+
+
+def _add_remote_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--max-remote-bytes",
+        type=_byte_size,
+        metavar="BYTES",
+        help="most bytes to fetch from one remote file (default 128M; K, M, G suffixes)",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=_seconds,
+        metavar="SECONDS",
+        help="timeout for each remote request (default 30)",
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -30,7 +80,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     scan = sub.add_parser("scan", help="scan files and directories, for people or for CI")
-    scan.add_argument("paths", nargs="+", help="GGUF files, or directories searched for *.gguf")
+    scan.add_argument(
+        "paths",
+        nargs="+",
+        help="GGUF files, directories searched for *.gguf, https:// URLs or hf:// targets",
+    )
     scan.add_argument("--format", choices=FORMATS, default="text")
     scan.add_argument(
         "--fail-on",
@@ -44,13 +98,16 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
     scan.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
     scan.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
+    _add_remote_flags(scan)
 
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
-    inspect.add_argument("file")
+    inspect.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
+    _add_remote_flags(inspect)
 
     template = sub.add_parser("template", help="analyze the chat templates in a file")
-    template.add_argument("file")
+    template.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
     template.add_argument("--show", action="store_true", help="print the template text, escaped")
+    _add_remote_flags(template)
 
     rules = sub.add_parser("rules", help="list the rule catalog")
     rules.add_argument("--markdown", action="store_true", help="print the catalog as Markdown")
@@ -67,6 +124,8 @@ def _print_inspect(result: ScanResult) -> None:
     g = result.gguf
     print(f"file:     {result.path}")
     print(f"size:     {g.size} bytes")
+    if result.fetched is not None:
+        print(f"fetched:  {human_size(result.fetched)} of {human_size(g.size)}")
     if g.version is not None:
         print(f"version:  {g.version}")
     print(f"metadata: {len(g.metadata)} keys (header says {g.kv_count})")
@@ -87,13 +146,65 @@ def _print_inspect(result: ScanResult) -> None:
         print(_finding_line(finding))
 
 
-def _gguf_files(paths: list[str]) -> Iterator[Path]:
-    for raw in paths:
-        path = Path(raw)
-        if path.is_dir():
-            yield from sorted(p for p in path.rglob("*.gguf") if p.is_file() and not p.is_symlink())
+Item = Path | RemoteFile
+
+
+def _local_files(raw: str, expand_dirs: bool) -> Iterator[Path]:
+    path = Path(raw)
+    if expand_dirs and path.is_dir():
+        yield from sorted(p for p in path.rglob("*.gguf") if p.is_file() and not p.is_symlink())
+    else:
+        yield path
+
+
+def _expand(
+    targets: list[str],
+    options: RemoteOptions,
+    scanning: bool,
+    fail: Callable[[str], None],
+) -> list[Item]:
+    """Turn targets into files. Anything that cannot be resolved is reported through `fail`."""
+    items: list[Item] = []
+    for raw in targets:
+        if raw.lower().startswith("hf://"):
+            try:
+                items.extend(hf_files(parse_hf(raw), options))
+            except (ValueError, OSError) as exc:
+                fail(f"{printable(raw, 200)}: {exc}")
+        elif is_remote(raw):
+            items.append(url_file(raw))
+        elif scanning and not Path(raw).exists():
+            fail(f"no such file or directory: {raw}")
         else:
-            yield path
+            items.extend(_local_files(raw, expand_dirs=scanning))
+    return items
+
+
+def _remote_options(args: argparse.Namespace) -> RemoteOptions | None:
+    try:
+        return RemoteOptions.from_env(args.max_remote_bytes, args.timeout)
+    except ValueError as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return None
+
+
+def _scan_item(
+    item: Item, limits: Limits, ignore: IgnoreRules | None, options: RemoteOptions
+) -> ScanResult:
+    if isinstance(item, RemoteFile):
+        return scan_remote(item, options, limits, ignore)
+    return scan_path(item, limits, ignore)
+
+
+def _scan_error(item: Item, exc: OSError) -> str:
+    if isinstance(item, RemoteFile):
+        hint = "; raise --max-remote-bytes to allow more" if isinstance(exc, ByteCapReached) else ""
+        return f"{printable(item.display, 300)}: {exc}{hint}"
+    return f"cannot read {item}: {exc.strerror or exc}"
+
+
+def _report_failure(message: str) -> None:
+    print(f"holup: {message}", file=sys.stderr)
 
 
 def _limits(args: argparse.Namespace) -> Limits:
@@ -121,18 +232,23 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     except (ValueError, OSError) as exc:
         print(f"holup: {exc}", file=sys.stderr)
         return EXIT_USAGE
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
     limits = _limits(args)
-    missing = [p for p in args.paths if not Path(p).exists()]
-    for p in missing:
-        print(f"holup: no such file or directory: {p}", file=sys.stderr)
+    failures: list[str] = []
+
+    def fail(message: str) -> None:
+        failures.append(message)
+        _report_failure(message)
+
     results: list[ScanResult] = []
-    failed = bool(missing)
-    for path in _gguf_files([p for p in args.paths if p not in missing]):
+    for item in _expand(args.paths, options, True, fail):
         try:
-            results.append(scan_path(path, limits, ignore))
+            results.append(_scan_item(item, limits, ignore, options))
         except OSError as exc:
-            print(f"holup: cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
-            failed = True
+            fail(_scan_error(item, exc))
+    failed = bool(failures)
     report = render(results, args.format)
     if args.output:
         try:
@@ -150,26 +266,56 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     return EXIT_FINDINGS if hit else EXIT_OK
 
 
+def _scan_all(args: argparse.Namespace) -> tuple[list[ScanResult], bool] | None:
+    """Scan the targets of inspect or template. None means the options were unusable."""
+    options = _remote_options(args)
+    if options is None:
+        return None
+    failed = False
+
+    def fail(message: str) -> None:
+        nonlocal failed
+        failed = True
+        _report_failure(message)
+
+    results: list[ScanResult] = []
+    for item in _expand(args.files, options, False, fail):
+        try:
+            results.append(_scan_item(item, Limits(), None, options))
+        except OSError as exc:
+            fail(_scan_error(item, exc))
+    return results, failed
+
+
 def _cmd_inspect(args: argparse.Namespace) -> int:
-    try:
-        result = scan_path(args.file)
-    except OSError as exc:
-        print(f"holup: cannot read {args.file}: {exc.strerror or exc}", file=sys.stderr)
+    scanned = _scan_all(args)
+    if scanned is None:
         return EXIT_USAGE
-    _print_inspect(result)
-    return EXIT_OK
+    results, failed = scanned
+    for number, result in enumerate(results):
+        if number:
+            print()
+        _print_inspect(result)
+    return EXIT_USAGE if failed else EXIT_OK
 
 
 def _cmd_template(args: argparse.Namespace) -> int:
-    try:
-        result = scan_path(args.file)
-    except OSError as exc:
-        print(f"holup: cannot read {args.file}: {exc.strerror or exc}", file=sys.stderr)
+    scanned = _scan_all(args)
+    if scanned is None:
         return EXIT_USAGE
+    results, failed = scanned
+    for number, result in enumerate(results):
+        if len(results) > 1:
+            print(("\n" if number else "") + f"file: {printable(result.path, 300)}")
+        _print_templates(result, args.show)
+    return EXIT_USAGE if failed else EXIT_OK
+
+
+def _print_templates(result: ScanResult, show: bool) -> None:
     templates = extract_templates(result.gguf)
     if not templates:
         print("no chat template found")
-        return EXIT_OK
+        return
     for key, source, _ in templates:
         print(f"{key}: {len(source)} characters")
         found = [f for f in result.findings if f.category == "chat-template" and f.location == key]
@@ -177,10 +323,9 @@ def _cmd_template(args: argparse.Namespace) -> int:
             print(_finding_line(finding))
         if not found:
             print("  no findings")
-        if args.show:
+        if show:
             print("  ---")
             print("  " + printable(source, limit=20000))
-    return EXIT_OK
 
 
 def _cmd_rules(args: argparse.Namespace) -> int:

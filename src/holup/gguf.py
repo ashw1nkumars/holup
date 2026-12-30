@@ -7,9 +7,10 @@ partial result instead of an exception or unbounded memory use.
 
 import mmap
 import struct
-from collections.abc import Buffer
+from collections.abc import Buffer, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 MAGIC = b"GGUF"
 SUPPORTED_VERSIONS = (2, 3)
@@ -114,13 +115,83 @@ class _Stop(Exception):
     """Parsing cannot continue; the reason is already recorded as a Problem."""
 
 
-class _Reader:
-    def __init__(self, buf: Buffer, limits: Limits, out: GGUFFile) -> None:
+class NeedMoreData(Exception):
+    """A read fell beyond the bytes in hand but inside the file. Fetch up to `end_offset`."""
+
+    def __init__(self, end_offset: int) -> None:
+        super().__init__(f"need bytes up to offset {end_offset}")
+        self.end_offset = end_offset
+
+
+class ByteCapReached(OSError):
+    """Parsing needs more bytes than the caller allows itself to fetch. Not a finding."""
+
+    def __init__(self, needed: int, cap: int, size: int) -> None:
+        super().__init__(f"parsing needs {needed} bytes of a {size} byte file, over the {cap} cap")
+        self.needed = needed
+        self.cap = cap
+        self.size = size
+
+
+class ByteSource(Protocol):
+    """Where the reader gets bytes. The reader only ever asks for a prefix: offset 0.
+
+    `size` is the true size of the file. `read(offset, n)` returns a buffer that starts at
+    `offset` and holds at least `n` bytes (more is fine); `n` never reaches past `size`.
+    """
+
+    size: int
+
+    def read(self, offset: int, n: int) -> Buffer: ...
+
+
+class BufferSource:
+    """A whole file already in memory: bytes, or a memory map."""
+
+    def __init__(self, buf: Buffer) -> None:
         self.buf = buf
         self.size = len(memoryview(buf))
+
+    def read(self, offset: int, n: int) -> memoryview:
+        return memoryview(self.buf)[offset:]
+
+
+class PrefixSource:
+    """The first bytes of a file of known size. A read past them raises NeedMoreData."""
+
+    def __init__(self, prefix: bytes, size: int) -> None:
+        self.prefix = prefix
+        self.size = size
+
+    def read(self, offset: int, n: int) -> memoryview:
+        if offset + n > len(self.prefix) and offset + n <= self.size:
+            raise NeedMoreData(offset + n)
+        return memoryview(self.prefix)[offset:]
+
+
+class _Reader:
+    def __init__(self, source: ByteSource, limits: Limits, out: GGUFFile) -> None:
+        self.source = source
+        self.size = source.size
         self.limits = limits
         self.out = out
         self.pos = 0
+        # `buf` holds the first `avail` bytes of the file. A buffer source has them all, so the
+        # hot path never calls into the source.
+        if isinstance(source, BufferSource):
+            self.buf: Buffer = source.buf
+            self.avail = self.size
+        else:
+            self.buf = b""
+            self.avail = 0
+
+    def ensure(self, end: int) -> None:
+        """Make bytes up to `end` readable. `end` is already known to be inside the file."""
+        if end > self.avail:
+            self.buf = self.source.read(0, end)
+            self.avail = len(memoryview(self.buf))
+            if self.avail < end:
+                raise OSError("the byte source returned fewer bytes than asked for")
 
     def problem(self, kind: str, message: str, offset: int | None = None) -> None:
         at = self.pos if offset is None else offset
@@ -131,8 +202,11 @@ class _Reader:
         return _Stop()
 
     def need(self, count: int, what: str) -> None:
-        if count < 0 or self.pos + count > self.size:
+        end = self.pos + count
+        if count < 0 or end > self.size:
             raise self.stop("truncated", f"{what} runs past the end of the file")
+        if end > self.avail:
+            self.ensure(end)
 
     def unpack(self, fmt: str, width: int, what: str) -> int | float:
         self.need(width, what)
@@ -155,8 +229,11 @@ class _Reader:
             self.problem("oversized_string", f"{what} is {length} bytes", start)
             self.pos += length
             return None
-        raw = bytes(memoryview(self.buf)[self.pos : self.pos + length])
-        self.pos += length
+        end = self.pos + length
+        if end > self.avail:
+            self.ensure(end)
+        raw = bytes(memoryview(self.buf)[self.pos : end])
+        self.pos = end
         try:
             return raw.decode("utf-8")
         except UnicodeDecodeError:
@@ -221,6 +298,7 @@ def _align_up(value: int, alignment: int) -> int:
 def _read_header(r: _Reader, out: GGUFFile) -> None:
     if r.size < 8:
         raise r.stop("truncated", "file is too small to hold a GGUF header", 0)
+    r.ensure(8)
     if bytes(memoryview(r.buf)[:4]) != MAGIC:
         raise r.stop("bad_magic", "the file does not start with the GGUF magic", 0)
     r.pos = 4
@@ -279,10 +357,15 @@ def _resolve_alignment(out: GGUFFile) -> None:
         out.alignment = declared
 
 
-def parse_bytes(buf: Buffer, limits: Limits | None = None, path: str | None = None) -> GGUFFile:
-    """Parse a GGUF header, metadata and tensor table from a bytes-like object."""
-    out = GGUFFile(size=len(memoryview(buf)), path=path)
-    r = _Reader(buf, limits or Limits(), out)
+def parse_source(
+    source: ByteSource, limits: Limits | None = None, name: str | None = None
+) -> GGUFFile:
+    """Parse a GGUF header, metadata and tensor table, reading through a byte source.
+
+    May raise NeedMoreData (prefix sources) or OSError (sources that fetch).
+    """
+    out = GGUFFile(size=source.size, path=name)
+    r = _Reader(source, limits or Limits(), out)
     try:
         _read_header(r, out)
         _read_metadata(r, out)
@@ -296,6 +379,11 @@ def parse_bytes(buf: Buffer, limits: Limits | None = None, path: str | None = No
     return out
 
 
+def parse_bytes(buf: Buffer, limits: Limits | None = None, path: str | None = None) -> GGUFFile:
+    """Parse a GGUF header, metadata and tensor table from a bytes-like object."""
+    return parse_source(BufferSource(buf), limits, path)
+
+
 def parse_path(path: str | Path, limits: Limits | None = None) -> GGUFFile:
     """Memory-map a file and parse it. Raises OSError if the file cannot be read."""
     with open(path, "rb") as handle:
@@ -303,3 +391,41 @@ def parse_path(path: str | Path, limits: Limits | None = None) -> GGUFFile:
             return parse_bytes(b"", limits, str(path))
         with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as mapped:
             return parse_bytes(mapped, limits, str(path))
+
+
+FIRST_CHUNK = 1 << 20
+MAX_CHUNK = 16 << 20
+
+
+def next_chunk(chunk: int) -> int:
+    return min(chunk * 2, MAX_CHUNK)
+
+
+def parse_with_fetch(
+    fetch: Callable[[int, int], bytes],
+    size: int,
+    limits: Limits | None = None,
+    name: str | None = None,
+    max_bytes: int = 128 << 20,
+) -> GGUFFile:
+    """Drive a prefix parse with a synchronous `fetch(start, end) -> bytes` callback.
+
+    Fetches a first chunk, parses, and on NeedMoreData fetches more and parses again, with the
+    chunk doubling from 1 MiB to 16 MiB. Raises ByteCapReached before fetching past `max_bytes`.
+    """
+    prefix = b""
+    chunk = FIRST_CHUNK
+    want = min(size, chunk, max_bytes)
+    while True:
+        if want > len(prefix):
+            data = fetch(len(prefix), want)
+            if len(data) != want - len(prefix):
+                raise OSError(f"fetch({len(prefix)}, {want}) returned {len(data)} bytes")
+            prefix += data
+        try:
+            return parse_source(PrefixSource(prefix, size), limits, name)
+        except NeedMoreData as more:
+            if more.end_offset > max_bytes:
+                raise ByteCapReached(more.end_offset, max_bytes, size) from None
+            chunk = next_chunk(chunk)
+            want = min(size, max_bytes, max(more.end_offset, len(prefix) + chunk))

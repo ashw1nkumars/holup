@@ -49,6 +49,33 @@ error. Formats: `text`, `json`, `sarif` (SARIF 2.1.0, with a `security-severity`
 
 Limits are configurable with `--max-string-bytes`, `--max-array-length` and `--max-array-depth`.
 
+### Scan before you download
+
+`scan`, `inspect` and `template` also take remote targets, mixed freely with local paths:
+
+```
+holup scan https://example.com/models/model.gguf
+holup scan hf://ORG/REPO                          # every .gguf file in the repo
+holup scan hf://ORG/REPO/model-Q4_K_M.gguf        # one file
+holup scan 'hf://ORG/REPO/*Q4_K_M*.gguf'          # a glob (fnmatch) over the repo's file paths
+holup scan hf://ORG/REPO@v1.0/model.gguf          # a branch, tag or commit (default: main)
+```
+
+holup asks the server for byte ranges, starting with the first 1 MiB and growing as the parser
+needs more. The parser stops at the end of the tensor table, so a 7.5 GB model costs about 16 MB
+of traffic, and text output says how much was fetched. `--max-remote-bytes` caps that per file
+(default 128M). Hitting the cap, a network error or a file that changes mid-scan exits with `2`
+and an error for that target. It is never reported as a finding.
+
+- Plain `http://` is refused except for localhost. Redirects (Hugging Face sends files to a CDN)
+  are followed up to five times, and `--timeout` sets the per-request timeout (default 30 s).
+- `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent as a bearer token only to the Hugging Face
+  host, `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
+- Reports name the target without its query string, so signed links are not printed.
+- It still reads no tensor data. A clean remote scan says nothing about the weights, and the
+  bytes you scanned are not pinned: download the file later and it could differ, so scan what you
+  actually load.
+
 ### Ignore file
 
 `.holupignore` in the working directory is read automatically, or pass `--ignore-file`.

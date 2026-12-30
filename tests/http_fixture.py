@@ -1,0 +1,176 @@
+"""A local HTTP server for the remote-scan tests: Range support plus deliberately odd behaviour."""
+
+import json
+import re
+import threading
+from dataclasses import dataclass, field
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import quote, unquote, urlsplit
+
+TOKEN_HEADER = "Authorization"
+
+
+@dataclass
+class Hit:
+    path: str
+    query: str
+    host: str
+    range: str | None
+    if_range: str | None
+    authorization: str | None
+
+
+@dataclass
+class Server:
+    port: int = 0
+    files: dict[str, bytes] = field(default_factory=dict)  # plain files by name
+    repos: dict[tuple[str, str, str], dict[str, bytes]] = field(default_factory=dict)
+    raw_api: dict[str, bytes] = field(default_factory=dict)  # "org/repo" -> raw JSON body
+    hits: list[Hit] = field(default_factory=list)
+    etag_counter: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    @property
+    def base(self) -> str:
+        return f"http://127.0.0.1:{self.port}"
+
+    def url(self, path: str) -> str:
+        return f"{self.base}{path}"
+
+    def add_repo(self, org: str, repo: str, files: dict[str, bytes], rev: str = "main") -> None:
+        self.repos[(org, repo, rev)] = files
+        for name, data in files.items():
+            self.files[f"hf/{org}/{repo}/{rev}/{name}"] = data
+
+    def hits_for(self, prefix: str) -> list[Hit]:
+        return [h for h in self.hits if h.path.startswith(prefix)]
+
+
+def _etag(data: bytes) -> str:
+    return f'"{len(data):x}-{sum(data[:64]):x}"'
+
+
+def make_handler(state: Server) -> type[BaseHTTPRequestHandler]:
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+        def send(self, status: int, body: bytes = b"", headers: dict[str, str] | None = None):
+            self.send_response(status)
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def serve(self, data: bytes, etag: str | None = None, mode: str = "ok") -> None:
+            etag = etag or _etag(data)
+            rng = self.headers.get("Range")
+            if_range = self.headers.get("If-Range")
+            if rng is None or mode == "ignore" or (if_range and if_range != etag):
+                self.send(200, data, {"ETag": etag})
+                return
+            match = re.fullmatch(r"bytes=(\d+)-(\d+)", rng)
+            assert match, rng
+            start, end = int(match.group(1)), min(int(match.group(2)), len(data) - 1)
+            if len(data) == 0 or start >= len(data):
+                self.send(416, b"", {"Content-Range": f"bytes */{len(data)}"})
+                return
+            if mode == "wrong-range":
+                start += 1
+            total = len(data) + (7 if mode == "shrink" and start > 0 else 0)
+            body = data[start : end + 1]
+            headers = {"Content-Range": f"bytes {start}-{end}/{total}", "ETag": etag}
+            self.send(206, body, headers)
+
+        def do_GET(self) -> None:  # noqa: N802
+            parts = urlsplit(self.path)
+            path = unquote(parts.path)
+            state.hits.append(
+                Hit(
+                    path,
+                    parts.query,
+                    self.headers.get("Host", ""),
+                    self.headers.get("Range"),
+                    self.headers.get("If-Range"),
+                    self.headers.get(TOKEN_HEADER),
+                )
+            )
+            self.route(path)
+
+        def route(self, path: str) -> None:
+            kind, _, rest = path.lstrip("/").partition("/")
+            if kind == "files" and rest in state.files:
+                self.serve(state.files[rest])
+            elif kind == "ignore-range" and rest in state.files:
+                self.serve(state.files[rest], mode="ignore")
+            elif kind == "wrong-range" and rest in state.files:
+                self.serve(state.files[rest], mode="wrong-range")
+            elif kind == "shrink" and rest in state.files:
+                self.serve(state.files[rest], mode="shrink")
+            elif kind == "changing" and rest in state.files:
+                with state.lock:
+                    state.etag_counter += 1
+                    etag = f'"v{state.etag_counter}"'
+                self.serve(state.files[rest], etag=etag)
+            elif kind == "redirect" and rest in state.files:
+                self.send(302, b"", {"Location": f"/files/{rest}?sig=SECRETSIG"})
+            elif kind == "xhost" and rest in state.files:
+                target = f"http://localhost:{state.port}/files/{rest}?sig=SECRETSIG"
+                self.send(302, b"", {"Location": target})
+            elif kind == "loop":
+                self.send(302, b"", {"Location": "/loop/again"})
+            elif kind == "insecure":
+                self.send(302, b"", {"Location": "http://example.com/x.gguf?sig=SECRETSIG"})
+            elif kind == "error":
+                self.send(int(rest), b"nope")
+            elif kind == "api":
+                self.api(rest)
+            elif path.count("/") >= 5 and "/resolve/" in path:
+                self.resolve(path)
+            else:
+                self.send(404, b"missing")
+
+        def api(self, rest: str) -> None:
+            match = re.fullmatch(r"models/([^/]+)/([^/]+)/revision/(.+)", rest)
+            if not match:
+                self.send(404)
+                return
+            org, repo, rev = match.groups()
+            if f"{org}/{repo}" in state.raw_api:
+                self.send(200, state.raw_api[f"{org}/{repo}"], {"Content-Type": "application/json"})
+                return
+            files = state.repos.get((org, repo, rev))
+            if files is None:
+                self.send(404, b"{}")
+                return
+            siblings = [{"rfilename": name} for name in files]
+            self.send(200, json.dumps({"siblings": siblings}).encode(), {})
+
+        def resolve(self, path: str) -> None:
+            org, repo, _, rev, name = path.lstrip("/").split("/", 4)
+            files = state.repos.get((org, repo, rev), {})
+            if name in files:
+                target = quote(f"/files/hf/{org}/{repo}/{rev}/{name}")
+                self.send(302, b"", {"Location": f"{target}?sig=SECRETSIG"})
+            else:
+                self.send(404, b"missing")
+
+    return Handler
+
+
+class QuietServer(ThreadingHTTPServer):
+    def handle_error(self, request: object, client_address: object) -> None:
+        pass  # clients that hang up early are part of the tests
+
+
+def start() -> tuple[Server, ThreadingHTTPServer]:
+    state = Server()
+    httpd = QuietServer(("127.0.0.1", 0), make_handler(state))
+    httpd.daemon_threads = True
+    state.port = httpd.server_address[1]
+    threading.Thread(target=httpd.serve_forever, args=(0.01,), daemon=True).start()
+    return state, httpd
