@@ -15,6 +15,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
     "Topic :: Security",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Typing :: Typed",
 ]
 authors = [{ name = "Ashwin Kumar" }]
 requires-python = ">=3.12"
