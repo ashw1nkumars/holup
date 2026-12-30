@@ -1,0 +1,236 @@
+"""The Python API: scan targets with the same pipeline as `holup scan` and get a Report.
+
+import holup
+
+holup.require_clean("model.gguf")   # raises holup.UnsafeModelError when it is not
+"""
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from holup.engine import ScanResult
+from holup.findings import Severity
+from holup.gguf import Limits
+from holup.ignore import IgnoreRules
+from holup.pipeline import (
+    Outcome,
+    ScanSettings,
+    fails,
+    parse_upstream,
+    resolve_ignore,
+    resolve_policy,
+    run_scan,
+)
+from holup.policy import Policy
+from holup.remote import RemoteOptions
+from holup.report import render_json, render_sarif, render_text
+from holup.textutil import printable
+
+
+@dataclass(frozen=True)
+class ReportFinding:
+    """One finding, with the file it belongs to."""
+
+    file: str
+    rule_id: str
+    severity: Severity
+    category: str
+    message: str
+    location: str | None = None
+    offset: int | None = None
+
+
+@dataclass(frozen=True)
+class FileResult:
+    """One scanned target. `error` is set, with no findings, when it could not be scanned."""
+
+    path: str
+    findings: tuple[ReportFinding, ...] = ()
+    suppressed: int = 0  # findings dropped by the ignore file
+    size: int | None = None
+    error: str | None = None
+    failed: bool = False  # a finding at or above this file's threshold
+
+    @property
+    def worst(self) -> Severity | None:
+        return max((f.severity for f in self.findings), default=None)
+
+
+class Report:
+    """The result of `check`. `.ok` is the verdict; the rest is the evidence."""
+
+    def __init__(self, outcome: Outcome, fail_on: str | None, policy: Policy | None) -> None:
+        self._results: list[ScanResult] = list(outcome.results)
+        files = [
+            FileResult(
+                r.path,
+                tuple(
+                    ReportFinding(
+                        r.path, f.rule_id, f.severity, f.category, f.message, f.location, f.offset
+                    )
+                    for f in r.findings
+                ),
+                r.suppressed,
+                r.gguf.size,
+                None,
+                fails(r, fail_on, policy),
+            )
+            for r in outcome.results
+        ]
+        files += [FileResult(e.target, error=e.message) for e in outcome.errors]
+        self.files: list[FileResult] = files
+        self.errors: list[str] = [e.message for e in outcome.errors]
+
+    @property
+    def findings(self) -> list[ReportFinding]:
+        return [f for file in self.files for f in file.findings]
+
+    @property
+    def worst(self) -> Severity | None:
+        """The highest severity among the findings, or None when there are none."""
+        return max((f.severity for f in self.findings), default=None)
+
+    @property
+    def blocked(self) -> list[FileResult]:
+        """The files with a finding at or above their threshold."""
+        return [f for f in self.files if f.failed]
+
+    @property
+    def ok(self) -> bool:
+        """No finding at or above the effective threshold, and every target was scanned."""
+        return not self.errors and not self.blocked
+
+    def to_text(self) -> str:
+        return render_text(self._results)
+
+    def to_json(self) -> str:
+        """The document `holup scan --format json` writes."""
+        return render_json(self._results)
+
+    def to_dict(self) -> dict[str, object]:
+        document: dict[str, object] = json.loads(self.to_json())
+        return document
+
+    def to_sarif(self) -> str:
+        """The document `holup scan --format sarif` writes."""
+        return render_sarif(self._results)
+
+    def __iter__(self) -> Iterator[FileResult]:
+        return iter(self.files)
+
+    def __repr__(self) -> str:
+        return (
+            f"Report(ok={self.ok}, files={len(self.files)}, findings={len(self.findings)}, "
+            f"errors={len(self.errors)})"
+        )
+
+
+class UnsafeModelError(Exception):
+    """Raised by `require_clean`. The report that failed is `.report`."""
+
+    def __init__(self, report: Report) -> None:
+        self.report = report
+        super().__init__(_summary(report))
+
+
+def _summary(report: Report) -> str:
+    parts: list[str] = []
+    for file in report.blocked:
+        hits = sorted({f"{f.rule_id} ({f.severity.label})" for f in file.findings}, reverse=True)
+        parts.append(f"{printable(file.path, 200)}: {', '.join(hits[:5])}")
+    parts += [f"not scanned: {printable(e, 200)}" for e in report.errors]
+    return "holup refused the model: " + "; ".join(parts)
+
+
+def check(
+    *targets: str | Path,
+    policy: Policy | str | Path | bool | None = None,
+    fail_on: str | None = None,
+    online: bool = False,
+    ignore_file: str | Path | IgnoreRules | None = None,
+    upstream: str | None = None,
+    by_magic: bool = False,
+    verify_blobs: bool = False,
+    max_remote_bytes: int | None = None,
+    timeout: float | None = None,
+    max_string_bytes: int | None = None,
+    max_array_length: int | None = None,
+    max_array_depth: int | None = None,
+) -> Report:
+    """Scan targets and return a Report. Nothing is printed and nothing is executed.
+
+    Targets are what `holup scan` takes: files, directories, `https://` URLs, `hf://` targets
+    and store targets such as `ollama://llama3.2`. A target that cannot be read is an entry in
+    `Report.errors`, never an exception, and makes `Report.ok` false.
+
+    `policy`: None finds `holup.toml` (or `[tool.holup]`) in the working directory, False uses
+    none, a path loads that file, a parsed `Policy` is used as given. `fail_on` is a severity or
+    "none" and wins over the policy's. `ignore_file` defaults to `.holupignore` if present.
+    `online` compares chat templates with the upstream model's (needs network).
+
+    Raises ValueError for unusable options (no targets, an unknown severity, a bad policy or
+    ignore file, a bad `HF_ENDPOINT`) and OSError for an ignore file that cannot be read.
+    """
+    if not targets:
+        raise ValueError("give at least one target")
+    settings = ScanSettings(
+        options=RemoteOptions.from_env(max_remote_bytes, timeout),
+        limits=Limits(
+            **{
+                k: v
+                for k, v in {
+                    "max_string_bytes": max_string_bytes,
+                    "max_array_length": max_array_length,
+                    "max_array_depth": max_array_depth,
+                }.items()
+                if v is not None
+            }
+        ),
+        ignore=resolve_ignore(ignore_file),
+        policy=resolve_policy(policy),
+        fail_on=fail_on,
+        online=online,
+        upstream=parse_upstream(upstream) if upstream else None,
+        by_magic=by_magic,
+        verify_blobs=verify_blobs,
+    )
+    outcome = run_scan([str(t) for t in targets], settings)
+    return Report(outcome, fail_on, settings.policy)
+
+
+def require_clean(
+    *targets: str | Path,
+    policy: Policy | str | Path | bool | None = None,
+    fail_on: str | None = None,
+    online: bool = False,
+    ignore_file: str | Path | IgnoreRules | None = None,
+    upstream: str | None = None,
+    by_magic: bool = False,
+    verify_blobs: bool = False,
+    max_remote_bytes: int | None = None,
+    timeout: float | None = None,
+    max_string_bytes: int | None = None,
+    max_array_length: int | None = None,
+    max_array_depth: int | None = None,
+) -> Report:
+    """`check`, then raise UnsafeModelError (carrying the report) unless the report is ok."""
+    report = check(
+        *targets,
+        policy=policy,
+        fail_on=fail_on,
+        online=online,
+        ignore_file=ignore_file,
+        upstream=upstream,
+        by_magic=by_magic,
+        verify_blobs=verify_blobs,
+        max_remote_bytes=max_remote_bytes,
+        timeout=timeout,
+        max_string_bytes=max_string_bytes,
+        max_array_length=max_array_length,
+        max_array_depth=max_array_depth,
+    )
+    if not report.ok:
+        raise UnsafeModelError(report)
+    return report

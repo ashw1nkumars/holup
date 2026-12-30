@@ -2,17 +2,34 @@ import argparse
 import json
 import sys
 from collections import Counter
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from holup import __version__
 from holup.docs import rules_markdown
-from holup.engine import ScanResult, scan_path, scan_remote
+from holup.engine import ScanResult
 from holup.findings import Finding, Severity
 from holup.ggml_types import GGML_TYPES
-from holup.gguf import ByteCapReached, GGUFFile, Limits
-from holup.ignore import IgnoreRules, load_ignore
+from holup.gguf import Limits
+from holup.guard import Execute, execute_command, run_guard
+from holup.ignore import IgnoreRules
 from holup.ollama import sha256_file
+from holup.pipeline import (
+    Item,
+    ScanSettings,
+    expand,
+    fails,
+    parse_upstream,
+    policy_source,
+    report_failure,
+    report_note,
+    resolve_ignore,
+    resolve_policy,
+    run_scan,
+    scan_error,
+    scan_item,
+)
+from holup.pipeline import display as item_display
 from holup.policy import (
     STARTER,
     Policy,
@@ -32,11 +49,9 @@ from holup.remote import (
     RemoteOptions,
     display_url,
     hf_blobs,
-    hf_files,
     human_size,
     is_remote,
     parse_hf,
-    url_file,
 )
 from holup.report import FORMATS, render
 from holup.rules import ALL_RULES, rule_by_id
@@ -44,10 +59,6 @@ from holup.rules.template import extract_templates
 from holup.stores import (
     STORES,
     StoreItem,
-    expand_store,
-    has_gguf_magic,
-    is_store,
-    store_findings,
     store_rows,
 )
 from holup.textutil import printable
@@ -100,15 +111,10 @@ def _add_remote_flags(parser: argparse.ArgumentParser) -> None:
 
 def _upstream_target(text: str) -> HfTarget:
     """hf://ORG/REPO[@REV] for --upstream."""
-    if not text.lower().startswith("hf://"):
-        raise argparse.ArgumentTypeError("expected hf://ORG/REPO[@REVISION]")
     try:
-        target = parse_hf(text)
+        return parse_upstream(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(str(exc)) from None
-    if target.pattern is not None:
-        raise argparse.ArgumentTypeError("expected a repository, without a file path")
-    return target
 
 
 def _against_target(text: str) -> HfTarget:
@@ -161,6 +167,34 @@ def _add_policy_flags(parser: argparse.ArgumentParser) -> None:
     group.add_argument("--no-policy", action="store_true", help="ignore any policy file")
 
 
+def _add_check_flags(parser: argparse.ArgumentParser) -> None:
+    """The options `scan` and `guard` share: how a target is scanned and judged."""
+    _add_by_magic_flag(parser)
+    parser.add_argument(
+        "--verify-blobs",
+        action="store_true",
+        help="hash Ollama GGUF blobs and compare them with their digests (slow for large models)",
+    )
+    parser.add_argument(
+        "--fail-on",
+        metavar="SEVERITY",
+        help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
+        "high, critical or none; overrides the policy's fail-on",
+    )
+    parser.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
+    _add_policy_flags(parser)
+    parser.add_argument(
+        "--online",
+        action="store_true",
+        help="compare chat templates with the upstream model's (needs network; see `provenance`)",
+    )
+    _add_upstream_flag(parser)
+    parser.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
+    parser.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
+    parser.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
+    _add_remote_flags(parser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="holup",
@@ -179,32 +213,34 @@ def build_parser() -> argparse.ArgumentParser:
     for name in STORES:
         scan.add_argument(f"--{name}", action="store_true", help=f"scan the whole {name}:// store")
     scan.add_argument("--stores", action="store_true", help="scan all four local model stores")
-    _add_by_magic_flag(scan)
-    scan.add_argument(
-        "--verify-blobs",
-        action="store_true",
-        help="hash Ollama GGUF blobs and compare them with their digests (slow for large models)",
-    )
     scan.add_argument("--format", choices=FORMATS, default="text")
-    scan.add_argument(
-        "--fail-on",
-        metavar="SEVERITY",
-        help="exit 1 when a finding is at or above this severity: info, low, medium (default), "
-        "high, critical or none; overrides the policy's fail-on",
-    )
     scan.add_argument("--output", help="write the report to this file instead of stdout")
-    scan.add_argument("--ignore-file", help="ignore rules (default: .holupignore if present)")
-    _add_policy_flags(scan)
-    scan.add_argument(
-        "--online",
-        action="store_true",
-        help="compare chat templates with the upstream model's (needs network; see `provenance`)",
+    _add_check_flags(scan)
+
+    guard = sub.add_parser(
+        "guard",
+        help="scan the models a command will load, then run it or refuse",
+        usage="holup guard [options] -- COMMAND [ARGS...]",
+        description="Find the models COMMAND will load, scan them, and run COMMAND only if they "
+        "pass. Exit codes: COMMAND's own when it runs, 3 when a model is blocked, 2 when there is "
+        "nothing to scan or a scan could not run.",
     )
-    _add_upstream_flag(scan)
-    scan.add_argument("--max-string-bytes", type=int, help="skip strings larger than this")
-    scan.add_argument("--max-array-length", type=int, help="treat longer arrays as implausible")
-    scan.add_argument("--max-array-depth", type=int, help="treat deeper nesting as hostile")
-    _add_remote_flags(scan)
+    guard.add_argument(
+        "--target", action="append", default=[], metavar="TARGET", help="also scan this target"
+    )
+    guard.add_argument("--no-discover", action="store_true", help="scan only the --target values")
+    guard.add_argument(
+        "--allow-no-model", action="store_true", help="run a command that names no model"
+    )
+    guard.add_argument(
+        "--allow-unscanned",
+        action="store_true",
+        help="run even when a model could not be scanned (a loud warning is printed)",
+    )
+    guard.add_argument(
+        "--dry-run", action="store_true", help="print the targets, the decision and the command"
+    )
+    _add_check_flags(guard)
 
     inspect = sub.add_parser("inspect", help="show the structure of one file and its findings")
     inspect.add_argument("files", nargs="+", metavar="file", help="a file, URL or hf:// target")
@@ -322,53 +358,6 @@ def _print_inspect(result: ScanResult, policy: Policy | None = None) -> None:
         print(_finding_line(finding))
 
 
-Item = Path | RemoteFile | StoreItem
-
-
-def _local_files(raw: str, expand_dirs: bool, by_magic: bool = False) -> Iterator[Path]:
-    path = Path(raw)
-    if expand_dirs and path.is_dir():
-        found = (p for p in path.rglob("*") if p.is_file() and not p.is_symlink())
-        yield from sorted(
-            p for p in found if p.suffix.lower() == ".gguf" or (by_magic and has_gguf_magic(p))
-        )
-    else:
-        yield path
-
-
-def _display(item: Item) -> str:
-    if isinstance(item, Path):
-        return str(item)
-    return item.display
-
-
-def _expand(
-    targets: list[str],
-    options: RemoteOptions,
-    scanning: bool,
-    fail: Callable[[str], None],
-    by_magic: bool = False,
-    note: Callable[[str], None] | None = None,
-) -> list[Item]:
-    """Turn targets into files. Anything that cannot be resolved is reported through `fail`."""
-    items: list[Item] = []
-    for raw in targets:
-        if is_store(raw):
-            items.extend(expand_store(raw, by_magic, fail, note or _report_note))
-        elif raw.lower().startswith("hf://"):
-            try:
-                items.extend(hf_files(parse_hf(raw), options))
-            except (ValueError, OSError) as exc:
-                fail(f"{printable(raw, 200)}: {exc}")
-        elif is_remote(raw):
-            items.append(url_file(raw))
-        elif scanning and not Path(raw).exists():
-            fail(f"no such file or directory: {raw}")
-        else:
-            items.extend(_local_files(raw, expand_dirs=scanning, by_magic=by_magic))
-    return items
-
-
 def _remote_options(args: argparse.Namespace) -> RemoteOptions | None:
     try:
         return RemoteOptions.from_env(args.max_remote_bytes, args.timeout)
@@ -377,65 +366,9 @@ def _remote_options(args: argparse.Namespace) -> RemoteOptions | None:
         return None
 
 
-def _scan_item(
-    item: Item,
-    limits: Limits,
-    ignore: IgnoreRules | None,
-    options: RemoteOptions,
-    verify: bool = False,
-    on_hash: Callable[[StoreItem], None] | None = None,
-    header_hash: bool = False,
-) -> ScanResult:
-    if isinstance(item, RemoteFile):
-        return scan_remote(item, options, limits, ignore, header_hash)
-    if isinstance(item, StoreItem):
-        if item.path is None:
-            result = ScanResult(item.display, GGUFFile(size=0, path=item.display))
-        else:
-            result = scan_path(item.path, limits, header_hash=header_hash)
-        result.path = item.display
-        result.findings.extend(store_findings(item, verify, on_hash))
-        if ignore is not None:
-            kept = [f for f in result.findings if not ignore.suppresses(f, item.display)]
-            result.suppressed = len(result.findings) - len(kept)
-            result.findings = kept
-        return result
-    return scan_path(item, limits, ignore, header_hash)
-
-
-def _policy_source(item: Item) -> str | None:
-    """The hf://ORG/REPO a file is known to come from: hf:// targets and Hub cache files."""
-    if isinstance(item, RemoteFile) and item.repo is not None:
-        return f"hf://{item.repo.org}/{item.repo.repo}"
-    if isinstance(item, StoreItem) and item.hub is not None:
-        return f"hf://{item.hub.org}/{item.hub.repo}"
-    return None
-
-
 def _load_policy(args: argparse.Namespace) -> Policy | None:
     """The policy in force: --policy, else discovered, unless --no-policy. Raises PolicyError."""
-    if args.no_policy:
-        return None
-    if args.policy:
-        return load_policy(args.policy)
-    return discover()
-
-
-def _scan_error(item: Item, exc: OSError) -> str:
-    if isinstance(item, StoreItem):
-        return f"{printable(item.display, 300)}: {exc.strerror or exc}"
-    if isinstance(item, RemoteFile):
-        hint = "; raise --max-remote-bytes to allow more" if isinstance(exc, ByteCapReached) else ""
-        return f"{printable(item.display, 300)}: {exc}{hint}"
-    return f"cannot read {item}: {exc.strerror or exc}"
-
-
-def _report_failure(message: str) -> None:
-    print(f"holup: {message}", file=sys.stderr)
-
-
-def _report_note(message: str) -> None:
-    print(f"holup: note: {message}", file=sys.stderr)
+    return resolve_policy(False if args.no_policy else args.policy)
 
 
 def _limits(args: argparse.Namespace) -> Limits:
@@ -447,71 +380,43 @@ def _limits(args: argparse.Namespace) -> Limits:
     return Limits(**{k: v for k, v in given.items() if v is not None})
 
 
-def _load_ignore(args: argparse.Namespace) -> IgnoreRules | None:
-    if args.ignore_file:
-        return load_ignore(args.ignore_file)
-    default = Path(".holupignore")
-    return load_ignore(default) if default.is_file() else None
-
-
-def _add_provenance(
-    result: ScanResult,
-    item: Item,
+def _scan_settings(
     args: argparse.Namespace,
-    options: RemoteOptions,
+    policy: Policy | None,
     ignore: IgnoreRules | None,
-) -> tuple[ProvenanceReport | None, str | None]:
-    """Add HU113 and HU114 to a scan result. An unavailable upstream is a note, not a finding.
-
-    Returns the comparison, or None and the reason when it failed.
-    """
-    from holup.provenance import OK, check_provenance, provenance_findings
-
-    repo = item.repo if isinstance(item, RemoteFile) else None
-    shown = printable(result.path, 200)
-    try:
-        report = check_provenance(
-            result.gguf, options, path=result.path, explicit=args.upstream, repo=repo
-        )
-    except OSError as exc:
-        reason = printable(str(exc), 200)
-        _report_failure(f"{shown}: provenance check failed: {reason}")
-        return None, reason
-    for comp in report.comparisons:
-        if comp.fetched.status != OK and comp.fetched.detail != "upstream has no chat template":
-            ref = printable(comp.upstream.ref, 200)
-            _report_failure(f"{shown}: upstream {ref} unavailable: {comp.fetched.detail}")
-    if report.ours and not report.comparisons:
-        _report_failure(f"{shown}: no upstream model found to compare the chat template with")
-    findings = provenance_findings(report)
-    if ignore is not None:
-        kept = [f for f in findings if not ignore.suppresses(f, result.path)]
-        result.suppressed += len(findings) - len(kept)
-        findings = kept
-    result.findings.extend(findings)
-    return report, None
+    options: RemoteOptions,
+    on_hash: Callable[[StoreItem], None] | None = None,
+) -> ScanSettings:
+    return ScanSettings(
+        options=options,
+        limits=_limits(args),
+        ignore=ignore,
+        policy=policy,
+        fail_on=args.fail_on,
+        online=args.online,
+        upstream=args.upstream,
+        by_magic=args.by_magic,
+        verify_blobs=args.verify_blobs,
+        on_hash=on_hash,
+        warn=report_failure,
+        note=report_note,
+    )
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
     try:
         if args.fail_on is not None and args.fail_on.lower() != "none":
             Severity.parse(args.fail_on)
-        ignore = _load_ignore(args)
+        ignore = resolve_ignore(args.ignore_file)
         policy = _load_policy(args)
     except (ValueError, OSError) as exc:
         print(f"holup: {exc}", file=sys.stderr)
         return EXIT_USAGE
     if policy is not None:
-        _report_note(f"using policy {printable(policy.origin, 200)}")
+        report_note(f"using policy {printable(policy.origin, 200)}")
     options = _remote_options(args)
     if options is None:
         return EXIT_USAGE
-    limits = _limits(args)
-    failures: list[str] = []
-
-    def fail(message: str) -> None:
-        failures.append(message)
-        _report_failure(message)
 
     targets = list(args.paths)
     if args.stores:
@@ -529,24 +434,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             size = human_size(item.size)
             print(f"holup: hashing {printable(item.display, 200)} ({size})", file=sys.stderr)
 
-    online = (
-        args.online or args.upstream is not None or (policy is not None and policy.runs_provenance)
-    )
-    results: list[ScanResult] = []
-    for item in _expand(targets, options, True, fail, args.by_magic):
-        try:
-            result = _scan_item(item, limits, ignore, options, args.verify_blobs, on_hash)
-        except OSError as exc:
-            fail(_scan_error(item, exc))
-            continue
-        report, failed_reason = None, None
-        if online:
-            report, failed_reason = _add_provenance(result, item, args, options, ignore)
-        if policy is not None:
-            apply_policy(policy, result, _policy_source(item), report, failed_reason, ignore)
-        results.append(result)
-    failed = bool(failures)
-    report = render(results, args.format)
+    settings = _scan_settings(args, policy, ignore, options, on_hash)
+    outcome = run_scan(targets, settings, report_failure)
+    report = render(outcome.results, args.format)
     if args.output:
         try:
             Path(args.output).write_text(report, encoding="utf-8")
@@ -555,23 +445,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             return EXIT_USAGE
     else:
         sys.stdout.write(report)
-    if failed:
+    if outcome.errors:
         return EXIT_USAGE
-    hit = any(_fails(r, args.fail_on, policy) for r in results)
+    hit = any(fails(r, args.fail_on, policy) for r in outcome.results)
     return EXIT_FINDINGS if hit else EXIT_OK
-
-
-def _fails(result: ScanResult, cli: str | None, policy: Policy | None) -> bool:
-    """Whether a file has a finding at or above its threshold: --fail-on, else the policy's
-    (base, then overrides for the path), else medium."""
-    word = cli
-    if word is None and policy is not None:
-        word = policy.fail_on_for(result.path)
-    word = (word or "medium").lower()
-    if word == "none":
-        return False
-    threshold = Severity.parse(word)
-    return any(f.severity >= threshold for f in result.findings)
 
 
 def _scan_all(
@@ -586,17 +463,17 @@ def _scan_all(
     def fail(message: str) -> None:
         nonlocal failed
         failed = True
-        _report_failure(message)
+        report_failure(message)
 
     results: list[ScanResult] = []
-    for item in _expand(args.files, options, False, fail):
+    for item in expand(args.files, options, False, fail):
         try:
-            result = _scan_item(item, Limits(), None, options)
+            result = scan_item(item, Limits(), None, options)
         except OSError as exc:
-            fail(_scan_error(item, exc))
+            fail(scan_error(item, exc))
             continue
         if policy is not None:
-            apply_policy(policy, result, _policy_source(item))
+            apply_policy(policy, result, policy_source(item))
         results.append(result)
     return results, failed
 
@@ -648,7 +525,7 @@ def _print_templates(result: ScanResult, show: bool) -> None:
 
 
 def _cmd_provenance(args: argparse.Namespace) -> int:
-    from holup.provenance import ProvenanceReport, check_provenance, render_json, render_text
+    from holup.provenance import check_provenance, render_json, render_text
 
     options = _remote_options(args)
     if options is None:
@@ -658,18 +535,18 @@ def _cmd_provenance(args: argparse.Namespace) -> int:
     def fail(message: str) -> None:
         nonlocal failed
         failed = True
-        _report_failure(message)
+        report_failure(message)
 
     reports: list[ProvenanceReport] = []
-    for item in _expand(args.targets, options, True, fail):
+    for item in expand(args.targets, options, True, fail):
         try:
-            result = _scan_item(item, Limits(), None, options)
+            result = scan_item(item, Limits(), None, options)
             repo = item.repo if isinstance(item, RemoteFile) else None
             report = check_provenance(
                 result.gguf, options, path=result.path, explicit=args.upstream, repo=repo
             )
         except OSError as exc:
-            fail(_scan_error(item, exc))
+            fail(scan_error(item, exc))
             continue
         reports.append(report)
     if reports:
@@ -684,13 +561,13 @@ def _cmd_provenance(args: argparse.Namespace) -> int:
 def _single_target(raw: str, options: RemoteOptions) -> Item | None:
     """The one file a diff operand names. Prints the problem and returns None otherwise."""
     problems: list[str] = []
-    items = _expand([raw], options, False, problems.append)
+    items = expand([raw], options, False, problems.append)
     if problems:
-        _report_failure(problems[0])
+        report_failure(problems[0])
         return None
     if len(items) != 1:
-        shown = ", ".join(printable(_display(i), 200) for i in items[:20])
-        _report_failure(
+        shown = ", ".join(printable(item_display(i), 200) for i in items[:20])
+        report_failure(
             f"{printable(raw, 200)} names {len(items)} files, diff needs exactly one: {shown}"
         )
         return None
@@ -710,13 +587,13 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     for item in items:
         assert item is not None
         try:
-            result = _scan_item(item, Limits(), None, options)
+            result = scan_item(item, Limits(), None, options)
         except OSError as exc:
-            _report_failure(_scan_error(item, exc))
+            report_failure(scan_error(item, exc))
             return EXIT_USAGE
         if result.gguf.version is None:
             first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
-            _report_failure(f"{printable(result.path, 200)}: not a GGUF file ({first})")
+            report_failure(f"{printable(result.path, 200)}: not a GGUF file ({first})")
             return EXIT_USAGE
         results.append(result)
     report = build_diff(
@@ -741,7 +618,7 @@ def _hub_listing(
             listings[key] = hf_blobs(target, options)
         except OSError as exc:
             listings[key] = None
-            _report_note(f"{printable(shown, 200)}: no Hub hashes: {printable(str(exc), 200)}")
+            report_note(f"{printable(shown, 200)}: no Hub hashes: {printable(str(exc), 200)}")
     return listings[key]
 
 
@@ -759,7 +636,7 @@ def _bom_source(
 ):
     from holup.bom import Source
 
-    display = _display(item)
+    display = item_display(item)
     sha: str | None = None
     origin: str | None = None
     verified: bool | None = None
@@ -775,11 +652,11 @@ def _bom_source(
                 props.append(("hub-commit", listing.commit))
             if info is not None and info.sha256:
                 if info.size is not None and info.size != result.gguf.size:
-                    _report_note(f"{printable(display, 200)}: the Hub size differs, hash left out")
+                    report_note(f"{printable(display, 200)}: the Hub size differs, hash left out")
                 else:
                     sha, origin = info.sha256, "hub-lfs"
         elif args.hash:
-            _report_note(f"{printable(display, 200)}: --hash applies to local files only")
+            report_note(f"{printable(display, 200)}: --hash applies to local files only")
         return Source(
             display, display.rsplit("/", 1)[-1], distribution, sha, origin, None, tuple(props)
         )
@@ -792,7 +669,7 @@ def _bom_source(
             actual = _hash_with_progress(item.path, display)
             if item.digest and actual != item.digest:
                 props.append(("ollama-blob-digest", item.digest))
-                _report_note(f"{printable(display, 200)}: the blob does not match its digest")
+                report_note(f"{printable(display, 200)}: the blob does not match its digest")
             sha, origin = (actual, "computed") if actual != item.digest else (sha, origin)
             verified = actual == item.digest if item.digest else None
             if item.digest is None:
@@ -814,26 +691,26 @@ def _cmd_bom(args: argparse.Namespace) -> int:
     def fail(message: str) -> None:
         nonlocal failed
         failed = True
-        _report_failure(message)
+        report_failure(message)
 
     listings: Listings = {}
     taken: set[str] = set()
     components: list[dict[str, object]] = []
-    for item in _expand(args.targets, options, True, fail):
+    for item in expand(args.targets, options, True, fail):
         try:
-            result = _scan_item(item, Limits(), None, options, header_hash=True)
+            result = scan_item(item, Limits(), None, options, header_hash=True)
             if result.gguf.version is None:
                 first = result.gguf.problems[0].message if result.gguf.problems else "unreadable"
                 fail(f"{printable(result.path, 200)}: not a GGUF file ({first})")
                 continue
             source = _bom_source(item, result, args, options, listings)
         except OSError as exc:
-            fail(_scan_error(item, exc))
+            fail(scan_error(item, exc))
             continue
         components.append(bom.component(result, source, taken))
     if not components:
         if not failed:
-            _report_failure("nothing to describe: no GGUF files found")
+            report_failure("nothing to describe: no GGUF files found")
         return EXIT_USAGE
     text = bom.render(bom.build_bom(components))
     if args.output:
@@ -858,7 +735,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
     def fail(message: str) -> None:
         errors.append(message)
-        _report_failure(message)
+        report_failure(message)
 
     targets = []
     for raw in args.targets:
@@ -866,7 +743,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             fail(f"{printable(raw, 200)}: verify checks local files, download the file first")
         else:
             targets.append(raw)
-    items = _expand(targets, options, True, fail)
+    items = expand(targets, options, True, fail)
     against: HfTarget | None = args.against
     if (args.sha256 or (against and against.pattern)) and len(items) > 1:
         fail(
@@ -878,7 +755,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     listings: Listings = {}
     outcomes: list[verify.Outcome] = []
     for item in items:
-        display = _display(item)
+        display = item_display(item)
         path = item if isinstance(item, Path) else item.path
         try:
             expect = _expectation(
@@ -939,7 +816,7 @@ def _hub_pick(listing, target, path, base, verify):
 
 
 def _cmd_stores(args: argparse.Namespace) -> int:
-    rows = store_rows(args.by_magic, _report_note)
+    rows = store_rows(args.by_magic, report_note)
     if args.format == "json":
         document = {
             "tool": "holup",
@@ -1034,14 +911,51 @@ def _cmd_rules(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
+def _cmd_guard(args: argparse.Namespace, execute: Execute) -> int:
+    command: list[str] | None = args.guard_command
+    if not command:
+        print("holup: guard needs a command: holup guard [options] -- COMMAND", file=sys.stderr)
+        return EXIT_USAGE
     try:
-        args = parser.parse_args(argv)
+        if args.fail_on is not None and args.fail_on.lower() != "none":
+            Severity.parse(args.fail_on)
+        ignore = resolve_ignore(args.ignore_file)
+        policy = _load_policy(args)
+    except (ValueError, OSError) as exc:
+        print(f"holup: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if policy is not None:
+        report_note(f"using policy {printable(policy.origin, 200)}")
+    options = _remote_options(args)
+    if options is None:
+        return EXIT_USAGE
+    return run_guard(
+        command,
+        _scan_settings(args, policy, ignore, options),
+        explicit=args.target,
+        discovering=not args.no_discover,
+        allow_no_model=args.allow_no_model,
+        allow_unscanned=args.allow_unscanned,
+        dry_run=args.dry_run,
+        execute=execute,
+    )
+
+
+def main(argv: Sequence[str] | None = None, *, execute: Execute | None = None) -> int:
+    parser = build_parser()
+    words = list(sys.argv[1:] if argv is None else argv)
+    command = None
+    if words[:1] == ["guard"] and "--" in words:
+        cut = words.index("--")
+        words, command = words[:cut], words[cut + 1 :]
+    try:
+        args = parser.parse_args(words)
     except SystemExit as exc:
         return EXIT_OK if exc.code in (0, None) else EXIT_USAGE
+    args.guard_command = command
     handlers = {
         "scan": _cmd_scan,
+        "guard": lambda a: _cmd_guard(a, execute or execute_command),
         "inspect": _cmd_inspect,
         "template": _cmd_template,
         "provenance": _cmd_provenance,

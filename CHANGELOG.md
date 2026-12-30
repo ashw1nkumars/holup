@@ -14,6 +14,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `holup guard [options] -- COMMAND...` scans the models a command will load (`-m`, `-md`,
+  `--mmproj`, `--lora`, `--control-vector`, `-mu`, `-hf ORG/REPO[:QUANT]` before anything is
+  downloaded, `.gguf` arguments, `ollama run|pull|create` and `LLAMA_ARG_*`), then runs it or
+  refuses. Exit `3` when a model is blocked, `2` when nothing could be scanned; `--target`,
+  `--no-discover`, `--allow-no-model`, `--allow-unscanned` and `--dry-run`.
+- A Python API: `holup.check(*targets, policy=, fail_on=, online=, ignore_file=)` returns a typed
+  `Report` (`ok`, `findings`, `files`, `errors`, `worst`, `to_json()`, `to_sarif()`), and
+  `holup.require_clean` raises `holup.UnsafeModelError`. The package ships `py.typed`, and the
+  CLI and the API share one scan pipeline. See `docs/api.md`.
 - Policy as code. `holup.toml` (or `[tool.holup]` in `pyproject.toml`, or `--policy FILE`) sets
   `fail-on`, per-rule severities and what a model may be: allowed and denied licenses,
   architectures, quantizers, sources and file types, required license, base model, source and
