@@ -48,6 +48,7 @@ holup template model.gguf --show              # chat templates and their finding
 holup scan hf://ORG/REPO                      # header bytes only, before you download it
 holup provenance model.gguf --diff            # compare the chat template with the upstream model's
 holup diff a.gguf b.gguf                      # what changed between two files
+holup carve model.gguf --output carved/       # write hidden executables or archives out, inert
 holup scan --stores                           # models in Ollama, LM Studio, HF cache, llama.cpp
 holup bom model.gguf --output bom.json        # a CycloneDX ML-BOM
 holup verify model.gguf --against hf://ORG/REPO   # is this the file the publisher uploaded?
@@ -126,9 +127,47 @@ and an error for that target. It is never reported as a finding.
 - `HF_TOKEN` (or `HUGGING_FACE_HUB_TOKEN`) is sent as a bearer token only to the Hugging Face
   host, `HF_ENDPOINT` if set, and is dropped on a redirect to any other host. It is never printed.
 - Reports name the target without its query string, so signed links are not printed.
+- Bytes that no tensor claims are read too, but only a bounded amount (see "Hidden payloads").
 - It still reads no tensor data. A clean remote scan says nothing about the weights, and the
   bytes you scanned are not pinned: download the file later and it could differ, so scan what you
   actually load.
+
+### Hidden payloads
+
+A loader reads the header, the metadata and the tensors, so bytes after the last tensor, between
+tensors or in a long binary metadata value are never used. A file can carry a Windows or Linux
+executable there and still load, and hosting scanners that skip very large files will not look.
+holup finds the bytes no tensor claims (past the padding that alignment explains) and identifies
+them by magic number plus header checks, not by two-byte guesses: PE (a valid PE header), ELF,
+Mach-O (thin and universal), Java class, ZIP and JAR, tar, gzip, zlib, bzip2, xz, 7-Zip, RAR,
+Python pickle, and shell, Python and PowerShell scripts, also when they are base64 text. It
+checks long byte-array and string metadata values the same way. Zero padding and small gaps
+produce nothing.
+
+| rule | finding | severity |
+| --- | --- | --- |
+| HU701 | executable code | critical |
+| HU702 | archive or compressed stream | high |
+| HU703 | script | high |
+| HU704 | Python pickle (critical when it imports os, subprocess and the like) | high |
+| HU705 | 4 KiB or more of random-looking data matching no format | medium |
+| HU706 | unclaimed bytes were not read (remote scan, tail check off or out of budget) | info |
+
+A payload finding replaces HU016 for its region, and HU202 and HU203 for a metadata value, so one
+problem is reported once; HU016 still reports unclaimed bytes holup cannot identify. A local scan
+reads every region (hashing it in full, inspecting the first and last MiB). A remote scan fetches
+the unclaimed regions with extra range requests, at most `--max-tail-bytes` per file (default 2M,
+tail first; a larger region contributes its start and its end; `0` turns the check off and HU706
+says so). The bytes count in the "fetched" figure and text output shows how many were for this.
+Real models have no unclaimed bytes, so the check costs nothing for them. A payload hidden in the
+middle of a region larger than the budget is not seen; scan a local copy for a full read. The
+browser scanner does the same with the same budget.
+
+`holup carve FILE --output DIR` writes each identified region and metadata value to `DIR` as
+`.bin` files (owner read/write only, never executable, named from offsets) with a `manifest.json`
+holding offsets, lengths, SHA-256, entropy and what each piece was identified as. Nothing is run
+or unpacked. It exits `1` when it wrote something, `0` when there was nothing to carve, and works
+on local files only. `--max-region-bytes` cuts very long regions (default 256M) and marks them.
 
 ### Template provenance
 
@@ -488,6 +527,9 @@ Pyodide inside a Web Worker, so the page stays responsive. A file is read with `
 with 1 MiB and growing as the parser asks for more, so a multi-gigabyte model costs a few MiB. The
 bytes stay in the browser: nothing is uploaded, and the page shows how much was read. A holup JSON
 report dropped on the page is recognised by its content and shown as before.
+
+When the file has bytes no tensor claims, the page also reads up to 2 MiB of them (the start and
+end of a large region) to look for hidden payloads, and counts them in the bytes read.
 
 Limits: the page reads at most 256 MiB of a local file and 128 MiB of a remote one, and says so when
 a file needs more (use the command line tool). Links work for public files on `huggingface.co` as

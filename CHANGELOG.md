@@ -2,6 +2,25 @@
 
 All notable changes are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- Hidden payload detection. holup now identifies what the bytes no tensor claims (after the last
+  tensor, between tensors, before the first one) and long binary metadata values actually are,
+  using magic numbers with header checks: PE, ELF, Mach-O (thin and universal), Java class, ZIP and
+  JAR, tar, gzip, zlib, bzip2, xz, 7-Zip, RAR, Python pickle, shell, Python and PowerShell scripts,
+  and base64 text that decodes to one of these. New category `payload` with rules `HU701` to
+  `HU706` (executable, archive, script, pickle, high-entropy blob, region not inspected). A
+  payload finding replaces `HU016` for its region and `HU202` and `HU203` for a metadata value.
+- Remote scans fetch the unclaimed regions with extra range requests, bounded by the new
+  `--max-tail-bytes` (default 2M, tail first, the start and end of a large region; 0 turns it
+  off). The bytes count in the fetched figure, and text output says how many were for this. The
+  browser scanner does the same. `holup.check(max_tail_bytes=...)` sets it from Python.
+- `holup carve FILE --output DIR` writes each identified region as an inert `.bin` file (owner
+  read/write only) with a JSON manifest of offsets, lengths, SHA-256 and identification.
+- `HU016` findings now carry the offset of the unclaimed region.
+
 ## 0.2.0
 
 The top ten features from `docs/roadmap.md`, and fixes for the false positives a scan of
