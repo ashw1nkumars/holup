@@ -272,6 +272,16 @@ def _main_revision(repo_dir: Path) -> str | None:
     return text if _HEX_REVISION.fullmatch(text) else None
 
 
+def _readlink(path: Path) -> str:
+    """os.readlink, minus the extended-length prefix Windows puts on an absolute target."""
+    target = os.readlink(path)
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target[8:]
+    if target.startswith("\\\\?\\"):
+        return target[4:]
+    return target
+
+
 def _follow(path: Path, real_root: Path) -> tuple[Path, str | None]:
     """Resolve a snapshot file through its link chain, which must stay inside the cache root.
 
@@ -282,7 +292,7 @@ def _follow(path: Path, real_root: Path) -> tuple[Path, str | None]:
     for _ in range(_HOPS):
         if not current.is_symlink():
             break
-        target = Path(os.path.normpath(current.parent.resolve() / os.readlink(current)))
+        target = Path(os.path.normpath(current.parent.resolve() / _readlink(current)))
         target = target.parent.resolve() / target.name  # 8.3 names and links in the folders above
         if not target.is_relative_to(real_root):
             raise ValueError("outside")

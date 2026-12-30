@@ -682,3 +682,16 @@ def test_lmstudio_bundled_models_are_named_bundled(home, capsys) -> None:
     assert paths(out) == ["lmstudio://bundled/nomic-ai/embed-GGUF/embed.Q4_K_M.gguf"]
     _, out, _ = run(capsys, "scan", "lmstudio://bundled", "--format", "json")
     assert len(paths(out)) == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("\\\\?\\C:\\cache\\blobs\\abc", "C:\\cache\\blobs\\abc"),
+        ("\\\\?\\UNC\\host\\share\\abc", "\\\\host\\share\\abc"),
+        ("../blobs/abc", "../blobs/abc"),
+    ],
+)
+def test_readlink_drops_the_windows_extended_prefix(monkeypatch, raw, clean) -> None:
+    monkeypatch.setattr(stores.os, "readlink", lambda path: raw)
+    assert stores._readlink(Path("link")) == clean

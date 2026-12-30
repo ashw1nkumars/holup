@@ -3,6 +3,7 @@ import io
 import json
 import os
 import struct
+import sys
 from pathlib import Path
 
 import pytest
@@ -645,6 +646,7 @@ def test_not_a_gguf_and_damaged_files_are_refused(work):
         san.sanitize(put(work, bytes(bad), "bad"), work / "o.gguf")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX permission bits")
 def test_output_permissions_follow_the_input(work):
     src = put(work, make([]))
     os.chmod(src, 0o640)
@@ -789,3 +791,9 @@ def test_random_files_round_trip(work):
         out = work / "out.gguf"
         san.sanitize(src, out, force=True)
         assert out.read_bytes() == data
+
+
+def test_template_file_with_windows_line_endings_is_normalised(work):
+    file = work / "crlf.jinja"
+    file.write_bytes(b"{% if x %}\r\nhi\r\n{% endif %}")
+    assert san.template_from_file(str(file)).text == "{% if x %}\nhi\n{% endif %}"

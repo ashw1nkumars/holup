@@ -51,6 +51,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
   character in a report; such characters are written as escapes.
 - The llama.cpp cache is found at `%LOCALAPPDATA%\llama.cpp` on Windows and under
   `$XDG_CACHE_HOME` on Linux, as llama.cpp itself places it.
+- Windows: Hugging Face cache links written as absolute paths are followed (the `\\?\` prefix Windows
+  adds to a link target is dropped), and a template file saved with CRLF line endings is read as LF.
 - The test suite and the Windows paths now run in CI on macOS and Windows.
 - `hf-cache://` and `holup verify hf-cache://` now work on caches written by huggingface_hub 2.x,
   where snapshot files link to repository blobs that link on into the cache-wide shared blob

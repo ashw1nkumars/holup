@@ -670,7 +670,7 @@ def template_from_file(spec: str) -> TemplateEdit:
     if len(raw) > MAX_TEMPLATE_BYTES:
         raise SanitizeError(f"{printable(file, 200)} is larger than the 512 KiB template limit")
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8").replace("\r\n", "\n")  # Windows editors save CRLF
     except UnicodeDecodeError:
         raise SanitizeError(f"{printable(file, 200)} is not valid UTF-8") from None
     if not text.strip():
