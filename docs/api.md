@@ -116,4 +116,4 @@ for file in report.files:
 
 holup reads headers: structure, metadata, the chat template, the tokenizer. It reads no tensor
 data and runs nothing. A clean report says the file raised no findings, not that the weights are
-safe, and a remote scan does not pin the bytes you download later. See the README.
+safe, and a remote scan does not pin the bytes you download later. See [What it does not do](limitations.md).

@@ -55,7 +55,7 @@ export function Usage() {
     <section className="section" id="use" aria-labelledby="use-title">
       <div className="section-head">
         <h2 id="use-title">Use it</h2>
-        <p>Taken from the README.</p>
+        <p>Taken from the <a href="https://github.com/ashw1nkumars/holup/blob/main/docs/usage.md">usage docs</a>.</p>
       </div>
       <div className="blocks">
         {blocks.map((b) => (

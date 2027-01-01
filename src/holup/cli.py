@@ -274,7 +274,8 @@ def _add_check_flags(parser: argparse.ArgumentParser, judging: bool = True) -> N
         "--known-bad",
         metavar="FILE",
         help="a list of known-bad SHA-256 values of files, chat templates and unclaimed byte "
-        "regions (rules HU801 to HU803; see the README); overrides the policy's known-bad",
+        "regions (rules HU801 to HU803; see docs/supply-chain.md); overrides the policy's "
+        "known-bad",
     )
     parser.add_argument(
         "--hash-files",
@@ -455,7 +456,7 @@ def build_parser() -> argparse.ArgumentParser:
     diff.add_argument(
         "--ignore-quantization",
         action="store_true",
-        help="ignore what differs between quants of one model (see the README)",
+        help="ignore what differs between quants of one model (see docs/tools.md)",
     )
     diff.add_argument(
         "--diff", action="store_true", help="show the unified diff of changed chat templates"
@@ -680,7 +681,8 @@ def build_parser() -> argparse.ArgumentParser:
         "serve",
         help="scan over HTTP: uploads, local files under --root, optionally remote targets",
         description="Serve scans over HTTP for registries and upload pipelines. It listens on "
-        "127.0.0.1 and reads local files only under --root. See the README for the threat model.",
+        "127.0.0.1 and reads local files only under --root. See docs/serve.md for the threat "
+        "model.",
     )
     serve.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
     serve.add_argument("--port", type=int, default=8080, help="port to listen on (default 8080)")
