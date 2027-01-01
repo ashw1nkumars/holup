@@ -58,6 +58,6 @@ def test_site_usage_matches_the_docs() -> None:
     integrations = (ROOT / "docs" / "integrations.md").read_text(encoding="utf-8")
     tsx = (ROOT / "site" / "src" / "components" / "Usage.tsx").read_text(encoding="utf-8")
     cli = _site_const(tsx, "CLI").removeprefix("${INSTALL}\n\n")
-    assert cli == _doc_block(usage, "## Commands"), "sync Usage.tsx with docs/usage.md"
+    assert cli == _doc_block(usage, "## Commands", "bash"), "sync Usage.tsx with docs/usage.md"
     assert _site_const(tsx, "PRE_COMMIT") == _doc_block(integrations, "## pre-commit", "yaml")
     assert _site_const(tsx, "ACTION") == _doc_block(integrations, "## GitHub Actions", "yaml")

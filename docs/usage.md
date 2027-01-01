@@ -4,7 +4,7 @@ The commands, the remote and store targets they accept, and the report formats.
 
 ## Commands
 
-```
+```bash
 holup scan models/ other.gguf                 # files and directories, text output
 holup scan models/ --format sarif --output holup.sarif
 holup scan models/ --fail-on high             # exit 1 only for high or critical findings
@@ -42,7 +42,7 @@ Limits are configurable with `--max-string-bytes`, `--max-array-length` and `--m
 
 `scan`, `inspect` and `template` also take remote targets, mixed freely with local paths:
 
-```
+```bash
 holup scan https://example.com/models/model.gguf
 holup scan hf://ORG/REPO                          # every .gguf file in the repo
 holup scan hf://ORG/REPO/model-Q4_K_M.gguf        # one file
@@ -78,7 +78,7 @@ Models you already pulled sit in a store, and Ollama keeps its GGUFs as extensio
 that a directory scan never finds. Store targets work wherever holup takes targets, and reports
 name models the way the store does.
 
-```
+```bash
 holup scan ollama://                          # every Ollama model
 holup scan ollama://llama3.2:1b               # one tag (ollama://llama3.2 takes every tag)
 holup scan ollama://hf.co/ORG/REPO:Q4_K_M     # a model pulled from Hugging Face
@@ -130,7 +130,7 @@ holup scan models/ --by-magic                 # also take files without .gguf th
 | `markdown` | Pull request comments and `$GITHUB_STEP_SUMMARY` | Verdict, a table of files and counts, then the findings |
 | `jsonl` | Log pipelines (Loki, Splunk, Elastic) | One JSON object per line |
 
-```
+```bash
 holup scan models/ --format gitlab --output gl-sast-report.json
 holup scan models/ --format junit --output holup-junit.xml
 holup scan models/ --format markdown >> "$GITHUB_STEP_SUMMARY"

@@ -5,7 +5,7 @@ A small HTTP service for registries and upload pipelines.
 `holup serve` runs a small HTTP service for registries and upload pipelines. It uses only the
 standard library and returns the same documents as `holup scan --format json` and `--format sarif`.
 
-```
+```bash
 holup serve --root /srv/models --token-file /run/secrets/holup-token
 curl -H "Authorization: Bearer $(cat /run/secrets/holup-token)" \
      --data-binary @model.gguf "http://127.0.0.1:8080/scan/upload?name=model.gguf"
@@ -72,7 +72,7 @@ The repository has a [Dockerfile](../Dockerfile): a pinned `python:3.12-slim` ba
 no writable paths except `/tmp`, and a `HEALTHCHECK` on `/healthz`. No image is published; build
 your own.
 
-```
+```bash
 docker build -t holup-serve .                       # from this checkout
 docker build -t holup-serve --build-arg HOLUP_VERSION=0.3.0 .   # or from PyPI
 docker run --rm --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \

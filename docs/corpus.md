@@ -37,7 +37,7 @@ templates, not a ground truth.
 
 ### Rerun it
 
-```
+```bash
 uv run python scripts/corpus.py --limit 200               # writes docs/corpus/
 uv run python scripts/corpus.py --limit 20 --offset 100 --output /tmp/c/results.jsonl
 uv run python scripts/corpus.py --summarize               # counts from an existing results file

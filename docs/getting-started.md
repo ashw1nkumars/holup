@@ -23,7 +23,7 @@ problems and suspicious chat templates in a form that works for people and for C
 
 Python 3.12 or newer. The only runtime dependency is `jinja2`, used to parse templates.
 
-```
+```bash
 uv tool install holup
 ```
 

@@ -10,7 +10,7 @@ an `hf://ORG/REPO[@REV]/PATH` that resolves to exactly one file (if it names sev
 them and exits `2`). Everything is reported as a change from A to B: "added" means present in B
 only.
 
-```
+```bash
 holup diff old.gguf new.gguf
 holup diff hf://ORG/REPO/model-Q4_K_M.gguf community-Q4_K_M.gguf --diff
 holup diff a.gguf b.gguf --ignore-quantization --format json
@@ -41,7 +41,7 @@ holup diff a.gguf b.gguf --ignore-quantization --format json
 matters. Reported attacks swapped a clean chat template for a poisoned one after upload, which is
 what a watch catches. Run it from cron or a scheduled workflow.
 
-```
+```bash
 holup watch --repo unsloth/Qwen3.5-9B-GGUF --repo bartowski/SmolLM2-135M-Instruct-GGUF --state watch.json
 holup watch --repos-file watched-repos.txt --state watch.json --format markdown
 holup watch --org ggml-org --max-repos 100 --state watch.json --format sarif --output watch.sarif
@@ -92,7 +92,7 @@ their tools read. `holup bom TARGET...` writes one CycloneDX 1.6 JSON document w
 `machine-learning-model` component per file. Targets are anything the other commands take:
 files, directories, URLs, `hf://` and store targets.
 
-```
+```bash
 holup bom model.gguf --output bom.json
 holup bom hf://ORG/REPO/model-Q4_K_M.gguf     # header only, nothing downloaded
 holup bom ollama:// --hash                    # hash every blob in full
@@ -140,7 +140,7 @@ A BOM is an inventory, not an assessment. The finding counts come from a header-
 modifies the input. Remote targets (`https://`, `hf://`, stores) are refused: download the file
 first, and check the download with `holup verify`.
 
-```
+```bash
 holup sanitize model.gguf --dry-run                     # report what would change, write nothing
 holup sanitize model.gguf -o clean.gguf                 # drop the tail, strip invisible characters
 holup sanitize model.gguf -o clean.gguf --remove-gaps   # also close gaps between tensors

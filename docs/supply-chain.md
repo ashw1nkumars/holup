@@ -10,7 +10,7 @@ template rules: is this the template the model it claims to come from ships with
 what text did the GGUF add? It answers offline from a database shipped with holup, or online
 from the upstream repository itself.
 
-```
+```bash
 holup provenance model.gguf                   # offline, against the shipped database
 holup provenance hf://ORG/REPO/model-Q4_K_M.gguf --diff
 holup provenance model.gguf --online          # ask the model's upstream repository instead
@@ -74,7 +74,7 @@ file's metadata claims (`general.license`, `general.base_model.N.repo_url`, `gen
 the model card of the repository it is published in and with the card of its base model, both
 read from the Hub API.
 
-```
+```bash
 holup scan hf://ORG/REPO                      # runs by itself for hf:// targets
 holup inspect model.gguf --online             # shows the cards next to the file's claims
 holup scan model.gguf --online                # a local file, base model from its metadata
@@ -109,7 +109,7 @@ model with no base. It shows a tree (a merge has several parents) with the relat
 states (`quantized`, `finetune`, `merge`, `adapter`), the normalized license and whether the
 card is gated or unavailable at every step.
 
-```
+```bash
 holup lineage hf://ORG/REPO                   # the first GGUF of each repository
 holup lineage model.gguf --online             # a local file, bases from its metadata
 holup lineage model.gguf --upstream hf://ORG/REPO   # name the first parent yourself
@@ -174,7 +174,7 @@ not.
 `holup verify TARGET... (--against hf://ORG/REPO[@REV][/PATH] | --sha256 HEX)` answers the most
 basic supply-chain question: is my copy the file the publisher uploaded?
 
-```
+```bash
 holup verify model.gguf --against hf://ORG/REPO               # matched by base name
 holup verify model.gguf --against hf://ORG/REPO@REV/sub/model.gguf
 holup verify model.gguf --sha256 91898433...                  # a hash from somewhere else
@@ -208,7 +208,7 @@ signature, the format the `model-signing` tool writes, and says who signed and w
 is a separate command from `holup verify` because it answers a different question (who vouches for
 these bytes, not whether they equal a published hash) and takes a signer to trust instead of a hash.
 
-```
+```bash
 holup verify-signature model.gguf --public-key publisher.pub
 holup verify-signature model-dir/ --certificate-chain ca.pem   # or --ca-roots for a public CA
 holup verify-signature model-dir/ --identity release@example.com --issuer https://accounts.google.com

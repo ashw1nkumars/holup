@@ -10,7 +10,7 @@ shapes as much as a model's. holup recognises both from the header (`general.typ
 `clip` with `clip.projector_type` and the `v.*`, `a.*` and `mm.*` tensors), and `holup inspect` and
 the JSON report (`"kind"`, plus an `"adapter"` or `"projector"` object) say what a file is:
 
-```
+```text
 kind:     LoRA adapter for qwen2 (198 adapted weights, blocks 0 to 27, rank 64, alpha 64)
 kind:     multimodal projector (qwen3vl_merger; vision; vision 1152 wide, 27 blocks, patch 16, image 768; projects to 4096)
 ```
@@ -26,7 +26,7 @@ To check a file against the model it will be loaded with, name them together. On
 target is the base model and `--lora` and `--mmproj` (repeatable) are the files that go with it;
 `guard` does the same from the command line it wraps:
 
-```
+```bash
 holup scan base.gguf --lora style.gguf --mmproj mmproj-F16.gguf
 holup scan hf://ORG/REPO/model-Q4_K_M.gguf --mmproj hf://ORG/REPO/mmproj-F16.gguf
 holup guard -- llama-server -m base.gguf --lora style.gguf --mmproj mmproj-F16.gguf
@@ -146,7 +146,7 @@ weights=True)`, or `weights = true` in the policy) reads it, for local files onl
 quantizations and crude tampering. Remote and `hf://` targets are skipped with a note and an
 `HU335` info finding: reading many gigabytes over the network is not what a remote scan is for.
 
-```
+```bash
 holup scan model.gguf --weights               # read every tensor
 holup scan model.gguf --weights-sample 10     # read about 10% of each large tensor
 ```
@@ -191,7 +191,7 @@ loads the file is old. `holup runtimes` finds the llama.cpp programs (`llama`, `
 `PROGRAM --version` with a 5 second timeout (nothing else is ever run), and prints the advisories
 that apply (rules `HU901` to `HU903`, category `runtime`).
 
-```
+```bash
 holup runtimes                       # exit 1 when an advisory is at or above medium (--fail-on)
 holup runtimes --search ~/llama.cpp/build/bin --format json
 holup guard --fail-on high -- llama-server -m model.gguf   # refuse to start an affected llama.cpp

@@ -9,7 +9,7 @@ that loads it: it finds the models on the command line, scans them with the norm
 (policy, ignore file, `--fail-on`, `--online`, remote options), and then runs the command or
 refuses.
 
-```
+```bash
 holup guard -- llama-server -m ~/models/Qwen3.5-9B-Q6_K.gguf --port 8080
 holup guard -- llama-cli -hf unsloth/Qwen3.5-9B-GGUF:Q6_K     # scanned before llama.cpp downloads
 holup guard --dry-run -- ollama run llama3.2:1b                # show targets and decision only

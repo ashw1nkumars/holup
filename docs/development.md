@@ -4,7 +4,7 @@ Work on holup, the site, and a release.
 
 ## Set up and test
 
-```
+```bash
 uv sync
 uv run ruff check && uv run ruff format --check && uv run pytest
 uv run holup rules --markdown > docs/rules.md    # after changing rules
@@ -15,7 +15,7 @@ output. Regenerate its sample data with `uv run python scripts/make_site_samples
 rules; a test fails if it is stale. The scanner installs this repository's own wheel into Pyodide, so
 build it first:
 
-```
+```bash
 uv run python scripts/build_site_wheel.py     # wheel + version + hash for the site
 cd site && npm ci && npm run dev
 ```
@@ -49,7 +49,7 @@ a pinned jsDelivr URL, checked with Subresource Integrity.
 1. Bump `__version__` in `src/holup/__init__.py` and add a `CHANGELOG.md` entry.
 2. Merge to `main`, then tag and push the tag:
 
-```
+```bash
 git tag -a vX.Y.Z -m "holup X.Y.Z"
 git push origin vX.Y.Z
 ```

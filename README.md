@@ -22,7 +22,7 @@ Hol up, check that file before you load it. holup reads a model file without exe
 
 Python 3.12 or newer. The only runtime dependency is `jinja2`.
 
-```
+```bash
 uv tool install holup        # or: pipx install holup, or pip install holup
 
 holup scan models/ other.gguf                 # files and directories

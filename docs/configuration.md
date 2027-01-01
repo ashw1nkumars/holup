@@ -81,7 +81,7 @@ How the details behave:
   `holup inspect` applies the policy too (except the provenance requirement) and names the file
   it used. `holup scan` prints the policy it picked on stderr.
 
-```
+```bash
 holup policy check [--policy FILE] [--format json]   # validate, print the effective policy
 holup policy init [--output holup.toml]              # a commented starter; never overwrites
 ```
@@ -94,7 +94,7 @@ The GitHub Action takes the file as `policy:` (see [GitHub Actions](integrations
 To adopt holup in CI without fixing every existing finding first, record what is there now and
 fail only on what is new.
 
-```
+```bash
 holup baseline create models --output holup-baseline.json   # commit this file
 holup scan models --baseline holup-baseline.json            # fails on new findings only
 holup baseline update models                                # accept the current state
@@ -148,7 +148,7 @@ expires = 2027-06-30           # optional ISO date, valid through that day
 
 `.holupignore` in the working directory is read automatically, or pass `--ignore-file`.
 
-```
+```text
 # ignore a rule everywhere
 HU205
 # ignore a rule for matching files (no slash: file name; otherwise path relative to this file)
