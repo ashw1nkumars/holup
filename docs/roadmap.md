@@ -159,7 +159,7 @@ Linux and Windows (#29).
    refuses to start the command when findings reach the threshold. A small documented API
    (`holup.check(path)`) lets loaders and registries call holup directly.
 10. **Template dataflow analysis.** Follow message content through `set`, namespaces and macros so
-    a trigger check assembled indirectly is still found. Closes the evasion gap the README admits
+    a trigger check assembled indirectly is still found. Closes the evasion gap the limitations page admits
     to, and leans on the corpus to keep false positives down.
 11. **Embedded payload carving.** Identify what the bytes no tensor claims actually are
     (executables, archives, compressed streams, scripts, pickles, base64 of any of these, or
